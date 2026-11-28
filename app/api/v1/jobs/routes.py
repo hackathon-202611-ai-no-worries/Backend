@@ -8,6 +8,7 @@ from pydantic import BaseModel
 from app.core.deps import get_professor
 from app.core.firebase import get_db
 from app.core.responses import accepted, ok, err
+from app.core.openapi_docs import success, errors, responses as R
 from app.services.ai.explanation_service import generate_explanation
 from app.ws.event_bus import publish
 
@@ -20,7 +21,13 @@ class ExplanationRequest(BaseModel):
     max_length: int = 600
 
 
-@router.post("/clusters/{cluster_id}/explanation")
+@router.post(
+    "/clusters/{cluster_id}/explanation",
+    status_code=202,
+    summary="[교수] 재설명 초안 생성 요청 (비동기)",
+    description="202와 `job_id`를 즉시 반환합니다. `GET /api/v1/jobs/{job_id}`를 폴링하거나 WebSocket `job.completed` 이벤트로 결과를 받으세요.",
+    responses=R(success({"job_id": "job-uuid", "type": "EXPLANATION_DRAFT"}, 202, "작업 접수됨"), errors(403, 404)),
+)
 async def create_explanation(
     cluster_id: str,
     body: ExplanationRequest,
@@ -55,7 +62,16 @@ async def create_explanation(
     return accepted({"job_id": job_id, "type": "EXPLANATION_DRAFT"})
 
 
-@router.get("/jobs/{job_id}")
+@router.get(
+    "/jobs/{job_id}",
+    summary="[교수] 작업 상태 조회",
+    description="`status`: PENDING → PROCESSING → COMPLETED | FAILED. COMPLETED일 때 `result`에 결과가 담깁니다.",
+    responses=R(success({
+        "id": "job-uuid", "type": "EXPLANATION_DRAFT", "cluster_id": "cluster-uuid", "session_id": "session-uuid",
+        "professor_id": "prof-uuid", "status": "COMPLETED", "result": {"headline": "...", "explanation": "..."},
+        "created_at": "2026-11-29T10:12:00+00:00",
+    }), errors(403, 404)),
+)
 async def get_job(job_id: str, prof: dict = Depends(get_professor)):
     db = get_db()
     doc = await db.collection("jobs").document(job_id).get()

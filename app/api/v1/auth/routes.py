@@ -4,6 +4,7 @@ from pydantic import BaseModel
 
 from app.core.security import verify_password, create_access_token
 from app.core.responses import ok, err
+from app.core.openapi_docs import success, errors, responses as R
 from app.core.firebase import get_db
 
 router = APIRouter()
@@ -14,7 +15,12 @@ class LoginRequest(BaseModel):
     password: str
 
 
-@router.post("/login")
+@router.post(
+    "/login",
+    summary="교수 로그인",
+    description="이메일/비밀번호로 교수 JWT를 발급합니다. 이후 Authorize에 `access_token`을 입력하세요.",
+    responses=R(success({"access_token": "eyJhbGciOi...", "token_type": "bearer"}), errors(401, s401=("UNAUTHORIZED", "이메일 또는 비밀번호가 잘못되었습니다."))),
+)
 async def login(body: LoginRequest):
     db = get_db()
     # Firestore: professors/{email} 문서에서 조회

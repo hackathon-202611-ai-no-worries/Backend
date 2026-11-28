@@ -11,6 +11,7 @@ from app.core.deps import get_professor, get_any_user
 from app.core.firebase import get_db
 from app.core.security import create_anon_token
 from app.core.responses import ok, created, err
+from app.core.openapi_docs import success, errors, SESSION_EXAMPLE, responses as R
 from app.models.session import SessionCreate, SessionStatus
 from app.services.qr_service import generate_qr
 from app.core.config import settings
@@ -27,7 +28,12 @@ def _join_url(join_code: str) -> str:
     return f"{base}/j/{join_code}"
 
 
-@router.get("")
+@router.get(
+    "",
+    summary="[교수] 내 회차 목록",
+    description="로그인한 교수의 회차를 최신순으로 반환합니다.",
+    responses=R(success([SESSION_EXAMPLE])),
+)
 async def list_sessions(prof: dict = Depends(get_professor)):
     db = get_db()
     docs = db.collection("sessions").where("professor_id", "==", prof["sub"]).order_by("created_at", direction="DESCENDING")
@@ -35,7 +41,11 @@ async def list_sessions(prof: dict = Depends(get_professor)):
     return ok(sessions)
 
 
-@router.get("/{session_id}")
+@router.get(
+    "/{session_id}",
+    summary="[교수] 회차 상세",
+    responses=R(success(SESSION_EXAMPLE), errors(403, 404)),
+)
 async def get_session(session_id: str, prof: dict = Depends(get_professor)):
     db = get_db()
     doc = await db.collection("sessions").document(session_id).get()
@@ -47,7 +57,13 @@ async def get_session(session_id: str, prof: dict = Depends(get_professor)):
     return ok(data)
 
 
-@router.post("")
+@router.post(
+    "",
+    status_code=201,
+    summary="[교수] 회차 생성",
+    description="READY 상태로 생성되며 6자리 `join_code`와 학생 입장용 `join_url`이 발급됩니다.",
+    responses=R(success(SESSION_EXAMPLE, 201, "생성됨")),
+)
 async def create_session(body: SessionCreate, prof: dict = Depends(get_professor)):
     db = get_db()
     session_id = str(uuid.uuid4())
@@ -70,7 +86,12 @@ async def create_session(body: SessionCreate, prof: dict = Depends(get_professor
     return created(doc)
 
 
-@router.patch("/{session_id}/start")
+@router.patch(
+    "/{session_id}/start",
+    summary="[교수] 회차 시작",
+    description="READY → ACTIVE. ACTIVE 상태에서만 학생이 질문할 수 있습니다.",
+    responses=R(success({"session_id": "session-uuid", "status": "ACTIVE"}), errors(403, 404, 409, s409=("CONFLICT", "READY 상태의 회차만 시작할 수 있습니다."))),
+)
 async def start_session(session_id: str, prof: dict = Depends(get_professor)):
     db = get_db()
     ref = db.collection("sessions").document(session_id)
@@ -87,7 +108,12 @@ async def start_session(session_id: str, prof: dict = Depends(get_professor)):
     return ok({"session_id": session_id, "status": SessionStatus.ACTIVE})
 
 
-@router.patch("/{session_id}/end")
+@router.patch(
+    "/{session_id}/end",
+    summary="[교수] 회차 종료",
+    description="ACTIVE → ENDED. 종료 시 WebSocket으로 `session.ended` 이벤트가 발행됩니다.",
+    responses=R(success({"session_id": "session-uuid", "status": "ENDED"}), errors(403, 404, 409, s409=("CONFLICT", "ACTIVE 상태의 회차만 종료할 수 있습니다."))),
+)
 async def end_session(session_id: str, prof: dict = Depends(get_professor)):
     db = get_db()
     ref = db.collection("sessions").document(session_id)
@@ -108,7 +134,12 @@ async def end_session(session_id: str, prof: dict = Depends(get_professor)):
     return ok({"session_id": session_id, "status": SessionStatus.ENDED})
 
 
-@router.get("/{session_id}/qr")
+@router.get(
+    "/{session_id}/qr",
+    summary="[교수] 입장 QR 이미지",
+    description="`join_url`을 담은 PNG 이미지를 반환합니다. Authorization 헤더가 필요하므로 `<img src>`로 직접 못 쓰고, fetch → blob URL로 표시하세요.",
+    responses=R({200: {"description": "PNG 이미지", "content": {"image/png": {}}}}, errors(403, 404)),
+)
 async def get_qr(session_id: str, prof: dict = Depends(get_professor)):
     db = get_db()
     doc = await db.collection("sessions").document(session_id).get()
@@ -126,7 +157,12 @@ class JoinRequest(BaseModel):
     join_code: str
 
 
-@router.post("/join")
+@router.post(
+    "/join",
+    summary="[학생] 입장 코드로 익명 입장",
+    description="토큰 없이 호출합니다. 응답의 `anon_token`을 이후 학생 API의 Bearer 토큰과 WebSocket `token`으로 사용하세요. 코드는 대소문자 무관.",
+    responses=R(success({"anon_token": "eyJhbGciOi...", "session_id": "session-uuid", "session_title": "자료구조 5주차", "nickname": "익명의 펭귄 42"}), errors(404, s404=("NOT_FOUND", "유효하지 않은 입장 코드입니다."))),
+)
 async def join_session(body: JoinRequest):
     """학생 익명 입장 (FEAT-013) — 토큰 불필요"""
     join_code = body.join_code.strip().upper()
@@ -168,7 +204,12 @@ def _random_nickname() -> str:
     return f"익명의 {random.choice(animals)} {random.randint(1, 99)}"
 
 
-@router.get("/{session_id}/report")
+@router.get(
+    "/{session_id}/report",
+    summary="[교수] 회차 리포트",
+    description="회차 종료 후 생성된 리포트 문서를 그대로 반환합니다. 아직 생성되지 않았으면 404.",
+    responses=R(success({"session_id": "session-uuid", "summary": "..."}), errors(403, 404)),
+)
 async def get_session_report(session_id: str, prof: dict = Depends(get_professor)):
     db = get_db()
     session_doc = await db.collection("sessions").document(session_id).get()
@@ -185,7 +226,14 @@ async def get_session_report(session_id: str, prof: dict = Depends(get_professor
     return ok(report_doc.to_dict())
 
 
-@router.get("/{session_id}/stats")
+@router.get(
+    "/{session_id}/stats",
+    summary="[교수] 회차 통계",
+    responses=R(success({
+        "participant_count": 32, "question_count": 18, "answered_count": 9, "answer_rate": 0.5,
+        "upvote_count": 41, "cluster_count": 4, "ai_status": {"done": 15, "pending": 2, "failed": 1},
+    }), errors(403, 404)),
+)
 async def get_session_stats(session_id: str, prof: dict = Depends(get_professor)):
     db = get_db()
     session_doc = await db.collection("sessions").document(session_id).get()
@@ -227,7 +275,12 @@ async def get_session_stats(session_id: str, prof: dict = Depends(get_professor)
     })
 
 
-@router.get("/{session_id}/timeline")
+@router.get(
+    "/{session_id}/timeline",
+    summary="[교수] 분 단위 질문 수 타임라인",
+    description="첫 질문~마지막 질문 사이를 1분 단위로 채워 반환합니다 (시각은 UTC `HH:MM`). 질문이 없으면 빈 배열.",
+    responses=R(success([{"minute": "10:05", "count": 3}, {"minute": "10:06", "count": 0}, {"minute": "10:07", "count": 5}]), errors(403, 404)),
+)
 async def get_session_timeline(session_id: str, prof: dict = Depends(get_professor)):
     db = get_db()
     session_doc = await db.collection("sessions").document(session_id).get()
@@ -274,7 +327,12 @@ async def get_session_timeline(session_id: str, prof: dict = Depends(get_profess
     return ok(result)
 
 
-@router.get("/{session_id}/prior-concepts")
+@router.get(
+    "/{session_id}/prior-concepts",
+    summary="[교수] 이전 회차 취약 개념 Top 3",
+    description="이해도 점수가 낮은 단원 3개를 반환합니다. 이전에 종료된 회차가 없으면 빈 배열.",
+    responses=R(success([{"unit_id": "unit-uuid-1", "title": "스택과 큐", "score": 42}]), errors(403, 404)),
+)
 async def get_prior_concepts(session_id: str, prof: dict = Depends(get_professor)):
     db = get_db()
     session_doc = await db.collection("sessions").document(session_id).get()
