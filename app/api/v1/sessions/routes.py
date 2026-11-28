@@ -159,6 +159,42 @@ async def join_session(body: JoinRequest):
     })
 
 
+@router.get("/{session_id}/stats")
+async def get_session_stats(session_id: str, prof: dict = Depends(get_professor)):
+    db = get_db()
+    doc = await db.collection("sessions").document(session_id).get()
+    if not doc.exists:
+        return err("NOT_FOUND", "세션을 찾을 수 없습니다.", 404)
+    data = doc.to_dict()
+    if data["professor_id"] != prof["sub"]:
+        return err("FORBIDDEN", "권한이 없습니다.", 403)
+
+    questions = [q.to_dict() async for q in db.collection("questions").where("session_id", "==", session_id).stream()]
+    clusters = [c.to_dict() async for c in db.collection("clusters").where("session_id", "==", session_id).stream()]
+
+    total_questions = len(questions)
+    answered = sum(1 for q in questions if q.get("status") == "ANSWERED")
+    total_upvotes = sum(q.get("upvote_count", 0) for q in questions)
+    ai_done = sum(1 for q in questions if q.get("ai_status") == "DONE")
+    ai_pending = sum(1 for q in questions if q.get("ai_status") == "PENDING")
+    ai_failed = sum(1 for q in questions if q.get("ai_status") == "FAILED")
+
+    return ok({
+        "session_id": session_id,
+        "participant_count": data.get("participant_count", 0),
+        "question_count": total_questions,
+        "answered_count": answered,
+        "answer_rate": round(answered / total_questions, 2) if total_questions > 0 else 0.0,
+        "upvote_count": total_upvotes,
+        "cluster_count": len(clusters),
+        "ai_status": {
+            "done": ai_done,
+            "pending": ai_pending,
+            "failed": ai_failed,
+        },
+    })
+
+
 def _random_nickname() -> str:
     animals = ["펭귄", "고양이", "강아지", "토끼", "여우", "곰", "호랑이", "사자"]
     return f"익명의 {random.choice(animals)} {random.randint(1, 99)}"
