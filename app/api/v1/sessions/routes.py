@@ -101,9 +101,10 @@ async def end_session(session_id: str, prof: dict = Depends(get_professor)):
         return err("CONFLICT", "ACTIVE 상태의 회차만 종료할 수 있습니다.", 409)
 
     await ref.update({"status": SessionStatus.ENDED})
-    # WebSocket 이벤트 발행은 ws/event_bus 통해 처리
     from app.ws.event_bus import publish
     await publish(session_id, {"event": "session.ended", "data": {"session_id": session_id}})
+    from app.services.concept_score_service import accumulate_concept_scores
+    await accumulate_concept_scores(session_id, prof["sub"], db)
     return ok({"session_id": session_id, "status": SessionStatus.ENDED})
 
 
