@@ -2,7 +2,7 @@
 import uuid
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 from typing import Optional
 
 from app.core.deps import get_student, get_professor, get_any_user
@@ -41,6 +41,7 @@ def _to_response(q: dict) -> dict:
         "aiStatus": q.get("ai_status"),
         "status": q.get("status"),
         "upvoteCount": q.get("upvote_count", 0),
+        "answerContent": q.get("answer_content"),
         "createdAt": q.get("created_at"),
     }
 
@@ -83,6 +84,7 @@ async def create_question(
         "status": QuestionStatus.OPEN,
         "ai_status": AiStatus.PENDING,
         "upvote_count": 0,
+        "answer_content": None,
         "created_at": now.isoformat(),
     }
     await db.collection("questions").document(q_id).set(question)
@@ -224,6 +226,55 @@ async def remove_upvote(
         "ts": now.isoformat(),
     })
     return ok({"questionId": question_id, "upvoteCount": new_count})
+
+
+class AnswerUpdate(BaseModel):
+    answerContent: str = Field(..., min_length=1, max_length=2000)
+
+    @field_validator("answerContent")
+    @classmethod
+    def answer_not_blank(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("답변 내용은 공백만으로 이루어질 수 없습니다.")
+        return v
+
+
+@router.patch("/sessions/{session_id}/questions/{question_id}/answer")
+async def answer_question(
+    session_id: str,
+    question_id: str,
+    body: AnswerUpdate,
+    prof: dict = Depends(get_professor),
+):
+    db = get_db()
+    # 교수가 해당 세션 소유자인지 확인
+    session_doc = await db.collection("sessions").document(session_id).get()
+    if not session_doc.exists or session_doc.to_dict()["professor_id"] != prof["sub"]:
+        return err("FORBIDDEN", "권한이 없습니다.", 403)
+
+    q_ref = db.collection("questions").document(question_id)
+    q_doc = await q_ref.get()
+    if not q_doc.exists:
+        return err("NOT_FOUND", "질문을 찾을 수 없습니다.", 404)
+
+    if q_doc.to_dict()["session_id"] != session_id:
+        return err("FORBIDDEN", "해당 회차의 질문이 아닙니다.", 403)
+
+    # 답변 저장과 상태 변경을 원자적으로 처리
+    try:
+        await q_ref.update({"answer_content": body.answerContent, "status": QuestionStatus.ANSWERED})
+    except Exception:
+        return err("INTERNAL_ERROR", "답변 저장에 실패했습니다.", 500)
+
+    now = datetime.now(timezone.utc)
+    # DB 저장 성공 후에만 WS 이벤트 발행
+    await publish(session_id, {
+        "event": "question.answered",
+        "data": {"questionId": question_id, "answerContent": body.answerContent},
+        "ts": now.isoformat(),
+    })
+
+    return ok({"questionId": question_id, "answerContent": body.answerContent, "status": QuestionStatus.ANSWERED})
 
 
 class StatusUpdate(BaseModel):
