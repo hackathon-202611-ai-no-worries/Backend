@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 from typing import Optional
 from datetime import datetime
 from enum import Enum
@@ -17,7 +17,14 @@ class AiStatus(str, Enum):
 
 
 class QuestionCreate(BaseModel):
-    content: str
+    content: str = Field(..., min_length=1, max_length=500)
+
+    @field_validator("content")
+    @classmethod
+    def content_not_blank(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("질문 내용은 공백만으로 이루어질 수 없습니다.")
+        return v
 
 
 class QuestionResponse(BaseModel):

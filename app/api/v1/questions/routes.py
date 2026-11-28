@@ -17,6 +17,8 @@ router = APIRouter()
 # 레이트 리밋: {anon_id: [timestamps]}
 _rate_cache: dict = {}
 
+QUESTION_MAX_LENGTH = 500
+
 
 def _check_rate(anon_id: str) -> bool:
     import time
@@ -30,12 +32,29 @@ def _check_rate(anon_id: str) -> bool:
     return True
 
 
+def _to_response(q: dict) -> dict:
+    """Firestore snake_case 문서 → API 명세 camelCase 응답 (anon_id, session_id 제외)"""
+    return {
+        "id": q["id"],
+        "content": q["content"],
+        "clusterId": q.get("cluster_id"),
+        "aiStatus": q.get("ai_status"),
+        "status": q.get("status"),
+        "upvoteCount": q.get("upvote_count", 0),
+        "createdAt": q.get("created_at"),
+    }
+
+
 @router.post("/sessions/{session_id}/questions")
 async def create_question(
     session_id: str,
     body: QuestionCreate,
     student: dict = Depends(get_student),
 ):
+    # 학생 JWT의 session_id와 경로 session_id 일치 검증
+    if student.get("session_id") != session_id:
+        return err("FORBIDDEN", "해당 회차에 참여하지 않은 학생입니다.", 403)
+
     db = get_db()
     session_ref = db.collection("sessions").document(session_id)
     session_doc = await session_ref.get()
@@ -52,10 +71,11 @@ async def create_question(
 
     q_id = str(uuid.uuid4())
     now = datetime.now(timezone.utc)
+    # Firestore 저장은 snake_case 유지
     question = {
         "id": q_id,
         "session_id": session_id,
-        "anon_id": anon_id,  # 내부용, 응답에 포함 안 함
+        "anon_id": anon_id,
         "content": body.content,
         "cluster_id": None,
         "status": QuestionStatus.OPEN,
@@ -65,15 +85,50 @@ async def create_question(
     }
     await db.collection("questions").document(q_id).set(question)
 
-    # anonId 제외 후 이벤트 발행
-    event_data = {k: v for k, v in question.items() if k != "anon_id"}
-    await publish(session_id, {"event": "question.created", "data": event_data, "ts": now.isoformat()})
+    # WS 이벤트: API 명세 camelCase (anonId, sessionId 미포함)
+    ws_data = {
+        "questionId": q_id,
+        "content": body.content,
+        "aiStatus": AiStatus.PENDING,
+        "upvoteCount": 0,
+        "createdAt": now.isoformat(),
+    }
+    await publish(session_id, {"event": "question.created", "data": ws_data, "ts": now.isoformat()})
 
-    # AI 배치 큐에 추가
+    # AI 배치 큐에 추가 (Dev C 인터페이스 유지)
     await enqueue_question(session_id, q_id)
 
-    return created({k: v for k, v in question.items() if k != "anon_id"})
+    return created(_to_response(question))
 
+
+@router.get("/sessions/{session_id}/questions")
+async def list_questions(
+    session_id: str,
+    user: dict = Depends(get_any_user),
+):
+    db = get_db()
+    is_prof = user.get("role") == "PROFESSOR"
+
+    # 교수는 자신이 소유한 회차만 조회 가능
+    if is_prof:
+        session_doc = await db.collection("sessions").document(session_id).get()
+        if not session_doc.exists or session_doc.to_dict().get("professor_id") != user["sub"]:
+            return err("FORBIDDEN", "권한이 없습니다.", 403)
+
+    query = db.collection("questions").where("session_id", "==", session_id)
+    if not is_prof:
+        # 학생은 OPEN/ANSWERED만 조회
+        query = query.where("status", "in", [QuestionStatus.OPEN, QuestionStatus.ANSWERED])
+
+    questions = []
+    async for doc in query.stream():
+        d = doc.to_dict()
+        questions.append(_to_response(d))
+
+    return ok(questions)
+
+
+# ── #6 담당: 공감 / 질문 상태 변경 (수정 예정) ───────────────────────────────
 
 @router.post("/sessions/{session_id}/questions/{question_id}/upvote")
 async def upvote_question(
@@ -166,25 +221,3 @@ async def update_question_status(
 
     await q_ref.update({"status": body.status})
     return ok({"question_id": question_id, "status": body.status})
-
-
-@router.get("/sessions/{session_id}/questions")
-async def list_questions(
-    session_id: str,
-    user: dict = Depends(get_any_user),
-):
-    db = get_db()
-    is_prof = user.get("role") == "PROFESSOR"
-
-    query = db.collection("questions").where("session_id", "==", session_id)
-    if not is_prof:
-        # 학생은 OPEN/ANSWERED만 볼 수 있음
-        query = query.where("status", "in", [QuestionStatus.OPEN, QuestionStatus.ANSWERED])
-
-    questions = []
-    async for doc in query.stream():
-        d = doc.to_dict()
-        d.pop("anon_id", None)
-        questions.append(d)
-
-    return ok(questions)
