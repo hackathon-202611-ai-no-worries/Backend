@@ -27,6 +27,26 @@ def _join_url(join_code: str) -> str:
     return f"{base}/j/{join_code}"
 
 
+@router.get("")
+async def list_sessions(prof: dict = Depends(get_professor)):
+    db = get_db()
+    docs = db.collection("sessions").where("professor_id", "==", prof["sub"]).order_by("created_at", direction="DESCENDING")
+    sessions = [d.to_dict() async for d in docs.stream()]
+    return ok(sessions)
+
+
+@router.get("/{session_id}")
+async def get_session(session_id: str, prof: dict = Depends(get_professor)):
+    db = get_db()
+    doc = await db.collection("sessions").document(session_id).get()
+    if not doc.exists:
+        return err("NOT_FOUND", "세션을 찾을 수 없습니다.", 404)
+    data = doc.to_dict()
+    if data["professor_id"] != prof["sub"]:
+        return err("FORBIDDEN", "권한이 없습니다.", 403)
+    return ok(data)
+
+
 @router.post("")
 async def create_session(body: SessionCreate, prof: dict = Depends(get_professor)):
     db = get_db()
