@@ -67,6 +67,7 @@ jobs/{job_id}
 | status | string | OPEN \| ANSWERED \| HIDDEN |
 | ai_status | string | PENDING \| DONE \| FAILED |
 | upvote_count | number | 공감 수 |
+| answer_content | string \| null | 교수 답변 내용 (없으면 null) |
 | created_at | string (ISO 8601 UTC) | 작성 시각 |
 
 ---
