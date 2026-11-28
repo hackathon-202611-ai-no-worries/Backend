@@ -5,6 +5,8 @@ from typing import List
 class Settings(BaseSettings):
     FIREBASE_PROJECT_ID: str
     FIREBASE_CREDENTIALS_PATH: str = "./firebase-credentials.json"
+    # 배포 환경(Railway)용: 서비스 계정 키 JSON 전체를 문자열로. 설정되면 PATH보다 우선
+    FIREBASE_CREDENTIALS_JSON: str | None = None
 
     JWT_SECRET_KEY: str
     JWT_ALGORITHM: str = "HS256"

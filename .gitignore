@@ -1,5 +1,6 @@
 .env
 firebase-credentials.json
+*firebase-adminsdk*.json
 __pycache__/
 *.pyc
 *.pyo

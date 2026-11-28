@@ -1,3 +1,5 @@
+import json
+
 import firebase_admin
 from firebase_admin import credentials, firestore_async
 
@@ -10,7 +12,10 @@ _db = None
 def get_firebase_app():
     global _app
     if _app is None:
-        cred = credentials.Certificate(settings.FIREBASE_CREDENTIALS_PATH)
+        if settings.FIREBASE_CREDENTIALS_JSON:
+            cred = credentials.Certificate(json.loads(settings.FIREBASE_CREDENTIALS_JSON))
+        else:
+            cred = credentials.Certificate(settings.FIREBASE_CREDENTIALS_PATH)
         _app = firebase_admin.initialize_app(cred, {
             "projectId": settings.FIREBASE_PROJECT_ID,
         })
