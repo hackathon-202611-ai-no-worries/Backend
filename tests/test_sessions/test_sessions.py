@@ -83,7 +83,7 @@ async def test_end_session(client):
     mock_ref.update = AsyncMock()
 
     with patch("app.api.v1.sessions.routes.get_db") as mock_get_db, \
-         patch("app.api.v1.sessions.routes.publish", new_callable=AsyncMock):
+         patch("app.ws.event_bus.publish", new_callable=AsyncMock):
         mock_get_db.return_value.collection.return_value.document.return_value = mock_ref
         resp = await client.patch("/api/v1/sessions/sess-001/end", headers=HEADERS)
 
@@ -111,11 +111,11 @@ async def test_join_session_success(client):
     doc.to_dict.return_value = SESSION_DATA
 
     mock_query = MagicMock()
-    mock_query.stream = AsyncMock(return_value=aiter([doc]))
+    mock_query.stream = MagicMock(return_value=aiter([doc]))
 
-    part_ref = AsyncMock()
+    part_ref = MagicMock()
     part_ref.set = AsyncMock()
-    sess_ref = AsyncMock()
+    sess_ref = MagicMock()
     sess_ref.update = AsyncMock()
     sess_ref.collection.return_value.document.return_value = part_ref
 
@@ -134,7 +134,7 @@ async def test_join_session_success(client):
 @pytest.mark.asyncio
 async def test_join_session_invalid_code(client):
     mock_query = MagicMock()
-    mock_query.stream = AsyncMock(return_value=aiter([]))
+    mock_query.stream = MagicMock(return_value=aiter([]))
 
     with patch("app.api.v1.sessions.routes.get_db") as mock_get_db:
         db = mock_get_db.return_value

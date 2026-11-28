@@ -20,7 +20,7 @@ def _make_doc(exists: bool, data: dict = None):
 @pytest.mark.asyncio
 async def test_login_success(client):
     doc = _make_doc(True, PROFESSOR_DATA)
-    mock_col = AsyncMock()
+    mock_col = MagicMock()
     mock_col.document.return_value.get = AsyncMock(return_value=doc)
 
     with patch("app.api.v1.auth.routes.get_db") as mock_get_db:
@@ -39,7 +39,7 @@ async def test_login_success(client):
 @pytest.mark.asyncio
 async def test_login_wrong_password(client):
     doc = _make_doc(True, PROFESSOR_DATA)
-    mock_col = AsyncMock()
+    mock_col = MagicMock()
     mock_col.document.return_value.get = AsyncMock(return_value=doc)
 
     with patch("app.api.v1.auth.routes.get_db") as mock_get_db:
@@ -55,7 +55,7 @@ async def test_login_wrong_password(client):
 @pytest.mark.asyncio
 async def test_login_nonexistent_email(client):
     doc = _make_doc(False)
-    mock_col = AsyncMock()
+    mock_col = MagicMock()
     mock_col.document.return_value.get = AsyncMock(return_value=doc)
 
     with patch("app.api.v1.auth.routes.get_db") as mock_get_db:
