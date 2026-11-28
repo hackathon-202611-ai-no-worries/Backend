@@ -12,6 +12,8 @@ from typing import Awaitable, Callable, TypeVar
 
 import anthropic
 
+from app.core.config import settings
+
 logger = logging.getLogger("app.ai")
 
 T = TypeVar("T")
@@ -25,6 +27,14 @@ _NON_RETRYABLE = (
     anthropic.BadRequestError,
     anthropic.NotFoundError,
 )
+
+
+def make_client() -> anthropic.AsyncAnthropic:
+    """모든 AI 서비스가 같은 설정(키·프록시 주소)으로 클라이언트를 만들도록 한 곳에서 생성."""
+    return anthropic.AsyncAnthropic(
+        api_key=settings.ANTHROPIC_API_KEY,
+        base_url=settings.ANTHROPIC_BASE_URL or None,
+    )
 
 
 class AIResponseError(Exception):
