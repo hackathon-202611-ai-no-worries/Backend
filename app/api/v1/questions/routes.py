@@ -12,6 +12,7 @@ from app.core.openapi_docs import success, errors, QUESTION_EXAMPLE, responses a
 from app.models.question import QuestionCreate, QuestionStatus, AiStatus
 from app.ws.event_bus import publish
 from app.workers.ai_batch import enqueue_question
+from app.services.profanity_filter import is_profanity
 
 router = APIRouter()
 
@@ -94,6 +95,18 @@ async def create_question(
         "answer_content": None,
         "created_at": now.isoformat(),
     }
+    # 키워드 사전 필터: 명확한 욕설은 AI 없이 즉시 차단 (배치 대기·AI 호출 생략)
+    if is_profanity(body.content):
+        question["status"] = QuestionStatus.HIDDEN
+        question["ai_status"] = AiStatus.DONE
+        await db.collection("questions").document(q_id).set(question)
+        await publish(session_id, {
+            "event": "question.blocked",
+            "data": {"questionId": q_id, "reason": "부적절한 내용"},
+            "ts": now.isoformat(),
+        }, only_to=anon_id)
+        return created(_to_response(question))
+
     await db.collection("questions").document(q_id).set(question)
 
     # WS 이벤트: API 명세 camelCase (anonId, sessionId 미포함)
