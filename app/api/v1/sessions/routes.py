@@ -159,6 +159,52 @@ async def join_session(body: JoinRequest):
     })
 
 
+@router.get("/{session_id}/timeline")
+async def get_session_timeline(session_id: str, prof: dict = Depends(get_professor)):
+    db = get_db()
+    session_doc = await db.collection("sessions").document(session_id).get()
+    if not session_doc.exists:
+        return err("NOT_FOUND", "세션을 찾을 수 없습니다.", 404)
+    data = session_doc.to_dict()
+    if data["professor_id"] != prof["sub"]:
+        return err("FORBIDDEN", "권한이 없습니다.", 403)
+
+    questions = [q.to_dict() async for q in
+                 db.collection("questions").where("session_id", "==", session_id).stream()]
+
+    if not questions:
+        return ok([])
+
+    # created_at 파싱 → 분 단위 버킷 집계
+    buckets: dict[str, int] = {}
+    for q in questions:
+        created_at = q.get("created_at", "")
+        try:
+            dt = datetime.fromisoformat(created_at)
+            minute_key = dt.strftime("%H:%M")
+            buckets[minute_key] = buckets.get(minute_key, 0) + 1
+        except (ValueError, TypeError):
+            continue
+
+    if not buckets:
+        return ok([])
+
+    # 최소~최대 분 사이 빈 구간 포함
+    from datetime import timedelta
+    keys_sorted = sorted(buckets.keys())
+    start_dt = datetime.strptime(keys_sorted[0], "%H:%M")
+    end_dt = datetime.strptime(keys_sorted[-1], "%H:%M")
+
+    timeline = []
+    cur = start_dt
+    while cur <= end_dt:
+        key = cur.strftime("%H:%M")
+        timeline.append({"minute": key, "count": buckets.get(key, 0)})
+        cur += timedelta(minutes=1)
+
+    return ok(timeline)
+
+
 def _random_nickname() -> str:
     animals = ["펭귄", "고양이", "강아지", "토끼", "여우", "곰", "호랑이", "사자"]
     return f"익명의 {random.choice(animals)} {random.randint(1, 99)}"
