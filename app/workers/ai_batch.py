@@ -3,7 +3,6 @@
 import asyncio
 import logging
 from collections import defaultdict
-from datetime import datetime, timezone
 
 from app.core.config import settings
 from app.core.firebase import get_db
@@ -70,87 +69,20 @@ async def _mark_failed(db, question_ids):
             logger.exception("FAILED 표시 실패 question=%s", q_id)
 
 
-def _question_event(q: dict) -> dict:
-    """WS 이벤트용 질문 표현 (anon_id·session_id 제외, question.created와 같은 형식)."""
-    return {
-        "questionId": q["id"],
-        "content": q["content"],
-        "aiStatus": q.get("ai_status"),
-        "upvoteCount": q.get("upvote_count", 0),
-        "createdAt": q.get("created_at"),
-    }
-
-
 async def _process_batch(session_id: str, question_ids: list[str]):
-    from app.services.ai import cluster_service, decompose_service, filter_service
-    from app.services.ai._common import describe, with_retry
-    from app.ws import event_bus
+    from app.services.ai import cluster_service
+    from app.services.ai._common import describe
 
     db = get_db()
-    questions = []
-    for q_id in question_ids:
-        doc = await db.collection("questions").document(q_id).get()
-        if doc.exists:
-            questions.append(doc.to_dict())
-
+    docs = await asyncio.gather(*(db.collection("questions").document(q).get() for q in question_ids))
+    # 이미 처리된 질문(예: 재시도·중복 enqueue)은 다시 분석하지 않는다
+    questions = [d.to_dict() for d in docs if d.exists and d.to_dict().get("ai_status", "PENDING") == "PENDING"]
     if not questions:
         return
 
-    # 1. 필터 (FEAT-020) — 실패해도 배치를 버리지 않고 "차단 없음"으로 진행
+    # 필터 + 복합 질문 분해 + 클러스터 배정을 AI 호출 1번으로 처리 (재시도는 내부에서 AI 호출만)
     try:
-        filtered = await with_retry(
-            lambda: filter_service.filter_questions(questions),
-            label=f"filter session={session_id}",
-            attempts=settings.AI_MAX_RETRIES,
-        )
+        await cluster_service.analyze_batch(session_id, questions, db)
     except Exception as e:
-        logger.error("필터 실패 → 차단 없이 진행 session=%s: %s", session_id, describe(e))
-        filtered = {}
-
-    # HIDDEN 처리 — 차단 알림은 작성자에게만
-    for q in questions:
-        if not filtered.get(q["id"], False):
-            continue
-        await db.collection("questions").document(q["id"]).update({"status": "HIDDEN", "ai_status": "DONE"})
-        await event_bus.publish(session_id, {
-            "event": "question.blocked",
-            "data": {"questionId": q["id"], "reason": "부적절한 내용"},
-            "ts": datetime.now(timezone.utc).isoformat(),
-        }, only_to=q.get("anon_id"))
-
-    visible = [q for q in questions if not filtered.get(q["id"], False)]
-
-    # 2. 복합 질문 세분화 (F-03) — 질문별 호출을 병렬로. 실패한 질문은 원본 그대로 사용
-    results = await asyncio.gather(
-        *(decompose_service.decompose_if_complex(q, db) for q in visible),
-        return_exceptions=True,
-    )
-    decomposed: list[dict] = []
-    still_visible: list[dict] = []
-    for q, subs in zip(visible, results):
-        if isinstance(subs, BaseException):
-            logger.warning("복합 질문 판단 실패(원 질문 유지) question=%s: %s", q["id"], describe(subs))
-            still_visible.append(q)
-        elif subs:
-            decomposed.extend(subs)
-            await event_bus.publish(session_id, {
-                "event": "question.decomposed",
-                "data": {
-                    "parentQuestionId": q["id"],
-                    "questions": [_question_event(s) for s in subs],
-                },
-                "ts": datetime.now(timezone.utc).isoformat(),
-            })
-        else:
-            still_visible.append(q)
-
-    # 하위 질문도 클러스터링 대상에 포함
-    visible = still_visible + decomposed
-
-    # 3. 클러스터 배정 (FEAT-022) — AI 재시도는 cluster_questions 내부에서만 (DB 반영은 1회)
-    if visible:
-        try:
-            await cluster_service.cluster_questions(session_id, visible, db)
-        except Exception as e:
-            logger.error("클러스터 배정 실패 session=%s: %s", session_id, describe(e))
-            await _mark_failed(db, [q["id"] for q in visible])
+        logger.error("질문 분석 실패 session=%s: %s", session_id, describe(e))
+        await _mark_failed(db, [q["id"] for q in questions])
