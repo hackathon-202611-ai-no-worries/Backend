@@ -2,6 +2,19 @@
 
 Python + FastAPI + Firebase Firestore + Anthropic Claude
 
+## 명세서
+
+### PRD
+![PRD](docs/images/prd.png)
+
+### 기능명세서
+![기능명세서](docs/images/feature_spec.png)
+
+### 유저플로우
+![유저플로우](docs/images/user_flow.png)
+
+---
+
 ## 빠른 시작
 
 ```bash
