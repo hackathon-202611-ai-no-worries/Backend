@@ -65,7 +65,7 @@ async def test_create_explanation_accepted(client):
 
     with patch("app.api.v1.jobs.routes.get_db") as mock_get_db, \
          patch("app.api.v1.jobs.routes._run_explanation", new_callable=AsyncMock), \
-         patch("app.api.v1.jobs.routes.asyncio.create_task", side_effect=lambda coro: coro.close()):
+         patch("app.api.v1.jobs.routes.asyncio.create_task", side_effect=lambda coro: (coro.close(), MagicMock())[1]):
 
         db = mock_get_db.return_value
         db.collection.return_value.document.return_value.get = AsyncMock(

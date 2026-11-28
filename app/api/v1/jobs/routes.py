@@ -14,6 +14,9 @@ from app.ws.event_bus import publish
 
 router = APIRouter()
 
+# create_task 결과를 보관하지 않으면 GC로 실행 도중 소멸될 수 있음
+_background: set = set()
+
 
 class ExplanationRequest(BaseModel):
     # 명세는 camelCase(targetLevel, maxLength). 기존 snake_case 요청도 허용
@@ -59,7 +62,9 @@ async def create_explanation(
     }
     await db.collection("jobs").document(job_id).set(job)
 
-    asyncio.create_task(_run_explanation(job_id, cluster, body, db))
+    task = asyncio.create_task(_run_explanation(job_id, cluster, body, db))
+    _background.add(task)
+    task.add_done_callback(_background.discard)
     return accepted({"job_id": job_id, "type": "EXPLANATION_DRAFT"})
 
 
@@ -88,6 +93,7 @@ async def _run_explanation(job_id: str, cluster: dict, body: ExplanationRequest,
     from app.core.config import settings
     from app.services.ai._common import describe, logger, with_retry
 
+    logger.info("재설명 초안 시작 job=%s cluster=%s", job_id, cluster.get("id"))
     await db.collection("jobs").document(job_id).update({"status": "PROCESSING"})
 
     try:
@@ -100,6 +106,7 @@ async def _run_explanation(job_id: str, cluster: dict, body: ExplanationRequest,
             "status": "COMPLETED",
             "result": result,
         })
+        logger.info("재설명 초안 완료 job=%s", job_id)
     except Exception as e:
         logger.error("재설명 초안 생성 실패 job=%s: %s", job_id, describe(e))
         await db.collection("jobs").document(job_id).update({"status": "FAILED"})
