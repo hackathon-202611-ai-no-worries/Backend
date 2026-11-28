@@ -50,13 +50,13 @@ class _PDF(FPDF):
     def h1(self, text: str):
         self.set_font("Nanum", "B", 17)
         self.set_text_color(31, 73, 125)
-        self.multi_cell(self.epw, 10, text)
+        self.multi_cell(self.epw, 10, text, new_x="LMARGIN", new_y="NEXT")
         self.ln(1)
 
     def subtitle(self, text: str):
         self.set_font("Nanum", "", 10)
         self.set_text_color(100, 100, 100)
-        self.multi_cell(self.epw, 6, text)
+        self.multi_cell(self.epw, 6, text, new_x="LMARGIN", new_y="NEXT")
         self.ln(2)
         self.set_draw_color(31, 73, 125)
         self.line(self.l_margin, self.get_y(), self.w - self.r_margin, self.get_y())
@@ -72,7 +72,7 @@ class _PDF(FPDF):
     def body(self, text: str):
         self.set_font("Nanum", "", 10)
         self.set_text_color(40, 40, 40)
-        self.multi_cell(self.epw, 6.5, str(text) if text else "-")
+        self.multi_cell(self.epw, 6.5, str(text) if text else "-", new_x="LMARGIN", new_y="NEXT")
         self.ln(1)
 
     def kv(self, key: str, value: str):
@@ -81,7 +81,7 @@ class _PDF(FPDF):
         self.cell(45, 7, key, new_x="RIGHT")
         self.set_font("Nanum", "", 10)
         self.set_text_color(30, 30, 30)
-        self.multi_cell(self.epw - 45, 7, str(value) if value else "-")
+        self.multi_cell(self.epw - 45, 7, str(value) if value else "-", new_x="LMARGIN", new_y="NEXT")
 
     def divider(self):
         self.ln(2)
@@ -90,13 +90,17 @@ class _PDF(FPDF):
         self.ln(3)
 
     def cluster_row(self, rank, title, score, q_count, summary):
+        try:
+            score = float(score or 0)
+        except (TypeError, ValueError):
+            score = 0.0
         self.set_font("Nanum", "B", 10)
         self.set_text_color(31, 73, 125)
-        self.multi_cell(self.epw, 7, f"#{rank}  {title}  (혼란도 {score:.1f}점, 질문 {q_count}개)")
+        self.multi_cell(self.epw, 7, f"#{rank}  {title}  (혼란도 {score:.1f}점, 질문 {q_count}개)", new_x="LMARGIN", new_y="NEXT")
         if summary:
             self.set_font("Nanum", "", 9.5)
             self.set_text_color(80, 80, 80)
-            self.multi_cell(self.epw, 6, f"    {summary}")
+            self.multi_cell(self.epw, 6, f"    {summary}", new_x="LMARGIN", new_y="NEXT")
         self.divider()
 
 
