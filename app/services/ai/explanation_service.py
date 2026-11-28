@@ -10,22 +10,25 @@ async def generate_explanation(
     style: str,
     target_level: str,
     max_length: int,
+    questions: list[str] | None = None,
 ) -> dict:
-    prompt = f"""수업에서 학생들이 혼란을 겪은 주제에 대한 재설명 초안을 작성하세요.
+    q_section = ""
+    if questions:
+        q_list = "\n".join(f"- {q}" for q in questions[:20])
+        q_section = f"\n\n학생들이 실제로 한 질문들:\n{q_list}"
+
+    prompt = f"""수업에서 학생들이 혼란을 겪은 개념에 대한 재설명 초안을 작성하세요.
 
 주제: {cluster['title']}
-요약: {cluster['summary']}
+요약: {cluster.get('summary', '')}
 설명 스타일: {style}
 대상 수준: {target_level}
-최대 길이: {max_length}자
+최대 길이: {max_length}자{q_section}
 
-JSON으로 응답:
-{{
-  "headline": "한 줄 핵심 요약",
-  "explanation": "재설명 본문",
-  "example": "구체적 예시",
-  "check_question": "이해 확인 질문"
-}}"""
+학생들이 실제로 헷갈려한 부분을 중심으로 설명하세요.
+
+JSON만 출력하세요 (코드블록 금지):
+{{"headline": "핵심을 한 줄로 요약", "explanation": "재설명 본문 (학생 질문 반영)", "example": "구체적인 예시 코드나 비유", "checkQuestion": "이해 확인을 위한 질문"}}"""
 
     response = await _client.messages.create(
         model=settings.ANTHROPIC_MODEL,
