@@ -1,10 +1,8 @@
 """
-#10: 재설명 초안 생성 테스트 (FEAT-031)
-- POST /clusters/{clusterId}/explanation — 202 반환 및 job 생성
-- GET /jobs/{jobId} — 작업 상태 조회
-- 재설명 완료 시 job.completed WS 발행
-- AI 3회 실패 시 job status: FAILED
-- 클러스터 없음 404, 권한 없음 403
+#10: 재설명 초안 생성 테스트 (FEAT-031) — 동기 방식
+- POST /clusters/{clusterId}/explanation — 200 반환, result·pdfUrl 포함
+- GET /jobs/{jobId} — 작업 결과 조회
+- 클러스터 없음 404, 권한 없음 403, AI 실패 500
 """
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -38,15 +36,22 @@ JOB_DATA = {
         "headline": "미분은 순간 변화율",
         "explanation": "본문",
         "example": "예시",
-        "check_question": "확인 질문",
+        "checkQuestion": "확인 질문",
     },
     "created_at": "2026-11-29T10:00:00+00:00",
 }
 
 EXPLANATION_REQUEST = {
     "style": "비유형",
-    "target_level": "학부 2학년",
-    "max_length": 600,
+    "targetLevel": "학부 2학년",
+    "maxLength": 600,
+}
+
+AI_RESULT = {
+    "headline": "미분은 순간 변화율",
+    "explanation": "본문",
+    "example": "예시",
+    "checkQuestion": "확인 질문",
 }
 
 
@@ -57,21 +62,32 @@ def _make_doc(exists: bool, data: dict = None):
     return doc
 
 
-@pytest.mark.asyncio
-async def test_create_explanation_accepted(client):
-    """POST /clusters/{clusterId}/explanation — 202 반환, jobId 포함"""
-    job_ref = AsyncMock()
-    job_ref.set = AsyncMock()
+def _make_query_stream(items: list[dict]):
+    """where().stream() 체인을 흉내내는 async generator mock."""
+    async def _stream():
+        for d in items:
+            m = MagicMock()
+            m.to_dict.return_value = d
+            yield m
 
+    query = MagicMock()
+    query.where.return_value = query
+    query.stream.return_value = _stream()
+    return query
+
+
+@pytest.mark.asyncio
+async def test_create_explanation_success(client):
+    """POST /clusters/{clusterId}/explanation — 200 반환, result·pdfUrl 포함"""
     with patch("app.api.v1.jobs.routes.get_db") as mock_get_db, \
-         patch("app.api.v1.jobs.routes._run_explanation", new_callable=AsyncMock), \
-         patch("app.api.v1.jobs.routes.asyncio.create_task", side_effect=lambda coro: coro.close()):
+         patch("app.api.v1.jobs.routes.generate_explanation", new_callable=AsyncMock, return_value=AI_RESULT):
 
         db = mock_get_db.return_value
         db.collection.return_value.document.return_value.get = AsyncMock(
             side_effect=[_make_doc(True, CLUSTER_DATA), _make_doc(True, SESSION_DATA)]
         )
         db.collection.return_value.document.return_value.set = AsyncMock()
+        db.collection.return_value.where.return_value = _make_query_stream([])
 
         resp = await client.post(
             "/api/v1/clusters/cluster-001/explanation",
@@ -79,11 +95,12 @@ async def test_create_explanation_accepted(client):
             headers=PROF_HEADERS,
         )
 
-    assert resp.status_code == 202
+    assert resp.status_code == 200
     body = resp.json()
     assert body["success"] is True
     assert "jobId" in body["data"]
-    assert body["data"]["type"] == "EXPLANATION_DRAFT"
+    assert body["data"]["result"]["headline"] == AI_RESULT["headline"]
+    assert "pdfUrl" in body["data"]
 
 
 @pytest.mark.asyncio
@@ -127,8 +144,31 @@ async def test_create_explanation_forbidden(client):
 
 
 @pytest.mark.asyncio
+async def test_create_explanation_ai_failure(client):
+    """AI 호출 실패 — 500 반환"""
+    with patch("app.api.v1.jobs.routes.get_db") as mock_get_db, \
+         patch("app.api.v1.jobs.routes.generate_explanation", new_callable=AsyncMock,
+               side_effect=Exception("AI error")):
+
+        db = mock_get_db.return_value
+        db.collection.return_value.document.return_value.get = AsyncMock(
+            side_effect=[_make_doc(True, CLUSTER_DATA), _make_doc(True, SESSION_DATA)]
+        )
+        db.collection.return_value.where.return_value = _make_query_stream([])
+
+        resp = await client.post(
+            "/api/v1/clusters/cluster-001/explanation",
+            json=EXPLANATION_REQUEST,
+            headers=PROF_HEADERS,
+        )
+
+    assert resp.status_code == 500
+    assert resp.json()["error"]["code"] == "AI_ERROR"
+
+
+@pytest.mark.asyncio
 async def test_get_job_status(client):
-    """GET /jobs/{jobId} — 작업 상태 조회"""
+    """GET /jobs/{jobId} — 작업 결과 조회"""
     with patch("app.api.v1.jobs.routes.get_db") as mock_get_db:
         db = mock_get_db.return_value
         db.collection.return_value.document.return_value.get = AsyncMock(
@@ -156,59 +196,3 @@ async def test_get_job_not_found(client):
         resp = await client.get("/api/v1/jobs/nonexistent", headers=PROF_HEADERS)
 
     assert resp.status_code == 404
-
-
-@pytest.mark.asyncio
-async def test_explanation_job_completed_ws_event():
-    """재설명 완료 시 job.completed WS 이벤트 발행"""
-    ai_result = {
-        "headline": "미분은 순간 변화율",
-        "explanation": "본문",
-        "example": "예시",
-        "check_question": "확인 질문",
-    }
-
-    mock_db = MagicMock()
-    job_ref = AsyncMock()
-    job_ref.update = AsyncMock()
-    mock_db.collection.return_value.document.return_value = job_ref
-
-    class FakeBody:
-        style = "비유형"
-        target_level = "학부 2학년"
-        max_length = 600
-
-    with patch("app.api.v1.jobs.routes.generate_explanation", new_callable=AsyncMock, return_value=ai_result), \
-         patch("app.api.v1.jobs.routes.publish", new_callable=AsyncMock) as mock_publish:
-
-        from app.api.v1.jobs.routes import _run_explanation
-        await _run_explanation("job-001", CLUSTER_DATA, FakeBody(), mock_db)
-
-        job_ref.update.assert_called_with({"status": "COMPLETED", "result": ai_result})
-        mock_publish.assert_called_once()
-        event = mock_publish.call_args[0][1]
-        assert event["event"] == "job.completed"
-        assert event["data"]["jobId"] == "job-001"
-
-
-@pytest.mark.asyncio
-async def test_explanation_ai_failure_sets_failed():
-    """AI 3회 실패 시 job status: FAILED"""
-    mock_db = MagicMock()
-    job_ref = AsyncMock()
-    job_ref.update = AsyncMock()
-    mock_db.collection.return_value.document.return_value = job_ref
-
-    class FakeBody:
-        style = "비유형"
-        target_level = "학부 2학년"
-        max_length = 600
-
-    with patch("app.api.v1.jobs.routes.generate_explanation", new_callable=AsyncMock, side_effect=Exception("AI error")), \
-         patch("app.core.config.settings") as mock_settings:
-        mock_settings.AI_MAX_RETRIES = 3
-
-        from app.api.v1.jobs.routes import _run_explanation
-        await _run_explanation("job-001", CLUSTER_DATA, FakeBody(), mock_db)
-
-        job_ref.update.assert_called_with({"status": "FAILED"})

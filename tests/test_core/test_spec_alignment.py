@@ -150,25 +150,6 @@ async def test_end_session_succeeds_even_if_report_fails(client):
     scores.assert_awaited_once()
 
 
-@pytest.mark.asyncio
-async def test_job_completed_professors_only_camel_case():
-    db = MagicMock()
-    db.collection.return_value.document.return_value.update = AsyncMock()
-
-    class Body:
-        style, target_level, max_length = "비유형", "학부", 600
-
-    result = {"headline": "h", "explanation": "e", "example": "x", "check_question": "q"}
-    with patch("app.api.v1.jobs.routes.generate_explanation", new_callable=AsyncMock, return_value=result), \
-         patch("app.api.v1.jobs.routes.publish", new_callable=AsyncMock) as publish:
-        from app.api.v1.jobs.routes import _run_explanation
-        await _run_explanation("job-1", {"session_id": "sess-1", "title": "t", "summary": "s"}, Body(), db)
-
-    event = publish.call_args[0][1]
-    assert event["data"]["jobId"] == "job-1"
-    assert event["data"]["result"]["checkQuestion"] == "q"
-    assert publish.call_args.kwargs["professors_only"] is True
-
 
 @pytest.mark.asyncio
 async def test_event_bus_professors_only():
