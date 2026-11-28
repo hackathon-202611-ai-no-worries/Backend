@@ -100,10 +100,13 @@ async def end_session(session_id: str, prof: dict = Depends(get_professor)):
     if data["status"] != SessionStatus.ACTIVE:
         return err("CONFLICT", "ACTIVE 상태의 회차만 종료할 수 있습니다.", 409)
 
+    ended_at = datetime.now(timezone.utc)
     await ref.update({"status": SessionStatus.ENDED})
-    # WebSocket 이벤트 발행은 ws/event_bus 통해 처리
     from app.ws.event_bus import publish
     await publish(session_id, {"event": "session.ended", "data": {"session_id": session_id}})
+    # 리포트 생성 (F-08)
+    from app.services.report_service import create_session_report
+    await create_session_report(session_id, data, ended_at, db)
     return ok({"session_id": session_id, "status": SessionStatus.ENDED})
 
 
@@ -157,6 +160,21 @@ async def join_session(body: JoinRequest):
         "session_title": session["title"],
         "nickname": nickname,
     })
+
+
+@router.get("/{session_id}/report")
+async def get_session_report(session_id: str, prof: dict = Depends(get_professor)):
+    db = get_db()
+    session_doc = await db.collection("sessions").document(session_id).get()
+    if not session_doc.exists:
+        return err("NOT_FOUND", "세션을 찾을 수 없습니다.", 404)
+    if session_doc.to_dict()["professor_id"] != prof["sub"]:
+        return err("FORBIDDEN", "권한이 없습니다.", 403)
+
+    report_doc = await db.collection("reports").document(session_id).get()
+    if not report_doc.exists:
+        return err("NOT_FOUND", "리포트가 없습니다. 세션이 종료되지 않았거나 아직 생성 중입니다.", 404)
+    return ok(report_doc.to_dict())
 
 
 def _random_nickname() -> str:
