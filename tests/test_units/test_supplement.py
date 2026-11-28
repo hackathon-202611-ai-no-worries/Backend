@@ -27,7 +27,7 @@ async def test_create_supplement(client):
     job_ref.set = AsyncMock()
 
     with patch("app.api.v1.units.routes.get_db") as mock_get_db, \
-         patch("app.api.v1.units.routes.asyncio.create_task"):
+         patch("app.api.v1.units.routes.asyncio.create_task", side_effect=lambda coro: coro.close()):
         db = mock_get_db.return_value
         db.collection.return_value.document.return_value.get = AsyncMock(return_value=unit_doc)
         db.collection.return_value.document.return_value.set = AsyncMock()
