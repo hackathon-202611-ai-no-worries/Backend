@@ -36,6 +36,8 @@ class Settings(BaseSettings):
 
     class Config:
         env_file = ".env"
+        # 같은 설정을 두 이름(ANTHROPIC_*/CLAUDE_*)으로 넣거나 .env에 안 쓰는 항목이 있어도 기동되도록
+        extra = "ignore"
 
 
 settings = Settings()
