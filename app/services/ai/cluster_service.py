@@ -10,6 +10,19 @@ from app.ws.event_bus import publish
 _client = anthropic.AsyncAnthropic(api_key=settings.ANTHROPIC_API_KEY)
 
 
+async def _load_units(session_id: str, db) -> list[dict]:
+    session_doc = await db.collection("sessions").document(session_id).get()
+    if not session_doc.exists:
+        return []
+    unit_ids = session_doc.to_dict().get("unit_ids", [])
+    units = []
+    for uid in unit_ids:
+        doc = await db.collection("units").document(uid).get()
+        if doc.exists:
+            units.append({"id": uid, "title": doc.to_dict().get("title", "")})
+    return units
+
+
 async def cluster_questions(session_id: str, questions: list[dict], db):
     # 기존 클러스터 목록 로드
     existing = []
@@ -18,6 +31,9 @@ async def cluster_questions(session_id: str, questions: list[dict], db):
 
     existing_summary = [{"id": c["id"], "title": c["title"], "summary": c["summary"]} for c in existing]
 
+    units = await _load_units(session_id, db)
+    units_text = json.dumps(units, ensure_ascii=False) if units else "[]"
+
     prompt = f"""다음 새 질문들을 기존 클러스터에 배정하거나 새 클러스터를 만드세요.
 기존 클러스터:
 {json.dumps(existing_summary, ensure_ascii=False)}
@@ -25,7 +41,10 @@ async def cluster_questions(session_id: str, questions: list[dict], db):
 새 질문들:
 {json.dumps([{"id": q["id"], "content": q["content"]} for q in questions], ensure_ascii=False)}
 
-JSON으로 응답: {{"assignments": [{{"question_id": "...", "cluster_id": "기존id 또는 NEW", "new_cluster_title": "새 클러스터 제목(NEW인 경우)", "new_cluster_summary": "요약(NEW인 경우)"}}]}}"""
+사용 가능한 단원 목록 (unit_id 배정용):
+{units_text}
+
+JSON으로 응답: {{"assignments": [{{"question_id": "...", "cluster_id": "기존id 또는 NEW", "new_cluster_title": "새 클러스터 제목(NEW인 경우)", "new_cluster_summary": "요약(NEW인 경우)", "unit_id": "단원id 또는 null"}}]}}"""
 
     response = await _client.messages.create(
         model=settings.ANTHROPIC_MODEL,
@@ -60,6 +79,7 @@ JSON으로 응답: {{"assignments": [{{"question_id": "...", "cluster_id": "기�
                     "unique_student_count": 0,
                     "confusion_score": 0.0,
                     "rank": 0,
+                    "unit_id": a.get("unit_id"),
                     "status": "ACTIVE",
                     "updated_at": now.isoformat(),
                 }

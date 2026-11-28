@@ -239,6 +239,48 @@ WS 이벤트 `question.answered` 발행됨.
 
 ---
 
+## 보충자료 (Dev B — F-10)
+
+> Dev C(F-09)가 `supplements/{supplementId}` 문서를 생성한 후 교수가 배포를 호출한다.
+
+### POST `/sessions/{sessionId}/supplements/{supplementId}/distribute`
+보충자료 배포  
+헤더: `Authorization: Bearer <accessToken>`
+
+> 중복 배포 불가. DB 저장 성공 후에만 WS 이벤트 발행.
+
+**Response 200**
+```json
+{ "supplementId": "uuid", "distributed": true, "distributedAt": "..." }
+```
+
+WS 이벤트 `supplement.distributed` 발행됨 (해당 회차 전체).
+
+**에러**
+| 상태 | code | 조건 |
+|------|------|------|
+| 403 | FORBIDDEN | 세션 소유자 아님, 보충자료 생성 교수 아님, 학생 토큰 |
+| 404 | NOT_FOUND | 보충자료 없음 |
+| 409 | CONFLICT | 이미 배포됨 |
+
+---
+
+### GET `/sessions/{sessionId}/supplements/{supplementId}`
+보충자료 단건 조회  
+헤더: `Authorization: Bearer <accessToken>`
+
+**Response 200**
+```json
+{
+  "id": "uuid", "unitId": "uuid",
+  "explanation": "...", "examples": ["예시1", "예시2"],
+  "checkQuestion": "...", "distributed": false,
+  "distributedAt": null, "createdAt": "..."
+}
+```
+
+---
+
 ## 클러스터 (Dev C)
 
 ### GET `/sessions/{sessionId}/clusters/top`
@@ -359,6 +401,7 @@ WS 이벤트 `job.completed` 발행됨 (완료 시, 교수에게만).
 | `question.upvoted` | 전체 | `{ questionId, upvoteCount }` |
 | `question.answered` | 전체 | `{ questionId, answerContent }` |
 | `question.blocked` | 작성자만 | `{ questionId, reason }` |
+| `supplement.distributed` | 전체 | `{ supplementId, unitId, explanation, examples, checkQuestion }` |
 | `cluster.updated` | 전체 | `{ clusterId, rank }` |
 | `cluster.top_changed` | 전체 | `{ sessionId }` |
 | `session.ended` | 전체 | `{ sessionId }` |

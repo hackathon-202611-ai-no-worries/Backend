@@ -100,10 +100,11 @@ async def end_session(session_id: str, prof: dict = Depends(get_professor)):
     if data["status"] != SessionStatus.ACTIVE:
         return err("CONFLICT", "ACTIVE 상태의 회차만 종료할 수 있습니다.", 409)
 
+    ended_at = datetime.now(timezone.utc)
     await ref.update({"status": SessionStatus.ENDED})
-    # WebSocket 이벤트 발행은 ws/event_bus 통해 처리
     from app.ws.event_bus import publish
     await publish(session_id, {"event": "session.ended", "data": {"session_id": session_id}})
+
     return ok({"session_id": session_id, "status": SessionStatus.ENDED})
 
 
@@ -159,62 +160,7 @@ async def join_session(body: JoinRequest):
     })
 
 
-@router.get("/{session_id}/prior-concepts")
-async def get_prior_concepts(session_id: str, prof: dict = Depends(get_professor)):
-    db = get_db()
-    # 현재 세션 소유 확인
-    session_doc = await db.collection("sessions").document(session_id).get()
-    if not session_doc.exists:
-        return err("NOT_FOUND", "세션을 찾을 수 없습니다.", 404)
-    if session_doc.to_dict()["professor_id"] != prof["sub"]:
-        return err("FORBIDDEN", "권한이 없습니다.", 403)
 
-    # 같은 교수의 ENDED 세션 중 가장 최근 (현재 세션 제외)
-    ended_sessions = []
-    async for doc in (
-        db.collection("sessions")
-        .where("professor_id", "==", prof["sub"])
-        .where("status", "==", "ENDED")
-        .stream()
-    ):
-        d = doc.to_dict()
-        if d["id"] != session_id:
-            ended_sessions.append(d)
-
-    if not ended_sessions:
-        return ok([])
-
-    ended_sessions.sort(key=lambda s: s.get("created_at", ""), reverse=True)
-    prev_session = ended_sessions[0]
-
-    # 해당 세션의 concept_scores 조회
-    scores = []
-    async for doc in (
-        db.collection("concept_scores")
-        .where("professor_id", "==", prof["sub"])
-        .stream()
-    ):
-        scores.append(doc.to_dict())
-
-    if not scores:
-        return ok([])
-
-    scores.sort(key=lambda s: s.get("score", 100))
-    top3 = scores[:3]
-
-    result = []
-    for s in top3:
-        unit_doc = await db.collection("units").document(s["unit_id"]).get()
-        unit_title = unit_doc.to_dict().get("title", "") if unit_doc.exists else s["unit_id"]
-        result.append({
-            "unit_id": s["unit_id"],
-            "title": unit_title,
-            "score": s.get("score", 0),
-            "session_id": prev_session["id"],
-            "session_title": prev_session["title"],
-        })
-
-    return ok(result)
 
 
 def _random_nickname() -> str:
