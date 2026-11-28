@@ -82,7 +82,7 @@ async def test_create_explanation_accepted(client):
     assert resp.status_code == 202
     body = resp.json()
     assert body["success"] is True
-    assert "job_id" in body["data"]
+    assert "jobId" in body["data"]
     assert body["data"]["type"] == "EXPLANATION_DRAFT"
 
 
@@ -188,7 +188,7 @@ async def test_explanation_job_completed_ws_event():
         mock_publish.assert_called_once()
         event = mock_publish.call_args[0][1]
         assert event["event"] == "job.completed"
-        assert event["data"]["job_id"] == "job-001"
+        assert event["data"]["jobId"] == "job-001"
 
 
 @pytest.mark.asyncio

@@ -3,7 +3,7 @@ import uuid
 import asyncio
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from pydantic import AliasChoices, BaseModel, Field
 
 from app.core.deps import get_professor
 from app.core.firebase import get_db
@@ -16,16 +16,17 @@ router = APIRouter()
 
 
 class ExplanationRequest(BaseModel):
+    # 명세는 camelCase(targetLevel, maxLength). 기존 snake_case 요청도 허용
     style: str
-    target_level: str
-    max_length: int = 600
+    target_level: str = Field(validation_alias=AliasChoices("targetLevel", "target_level"))
+    max_length: int = Field(default=600, validation_alias=AliasChoices("maxLength", "max_length"))
 
 
 @router.post(
     "/clusters/{cluster_id}/explanation",
     status_code=202,
     summary="[교수] 재설명 초안 생성 요청 (비동기)",
-    description="202와 `job_id`를 즉시 반환합니다. `GET /api/v1/jobs/{job_id}`를 폴링하거나 WebSocket `job.completed` 이벤트로 결과를 받으세요.",
+    description="202와 `jobId`를 즉시 반환합니다. `GET /api/v1/jobs/{jobId}`를 폴링하거나 WebSocket `job.completed`(교수만) 이벤트로 결과를 받으세요.",
     responses=R(success({"job_id": "job-uuid", "type": "EXPLANATION_DRAFT"}, 202, "작업 접수됨"), errors(403, 404)),
 )
 async def create_explanation(
@@ -104,8 +105,10 @@ async def _run_explanation(job_id: str, cluster: dict, body: ExplanationRequest,
         await db.collection("jobs").document(job_id).update({"status": "FAILED"})
         return
 
+    # 명세: job.completed는 교수에게만, data는 camelCase
+    from app.core.casing import camelize
     await publish(cluster["session_id"], {
         "event": "job.completed",
-        "data": {"job_id": job_id, "result": result},
+        "data": {"jobId": job_id, "type": "EXPLANATION_DRAFT", "result": camelize(result)},
         "ts": datetime.now(timezone.utc).isoformat(),
-    })
+    }, professors_only=True)

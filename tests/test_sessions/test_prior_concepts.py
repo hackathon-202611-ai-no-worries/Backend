@@ -111,7 +111,7 @@ async def test_get_prior_concepts(client):
     assert len(data) == 3
     # 낮은 score 순 (30, 40, 60)
     assert data[0]["score"] == 30.0
-    assert data[0]["unit_id"] == "unit-003"
+    assert data[0]["unitId"] == "unit-003"
 
 
 @pytest.mark.asyncio

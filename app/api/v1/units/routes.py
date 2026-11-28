@@ -47,8 +47,10 @@ async def create_unit(body: UnitCreate, prof: dict = Depends(get_professor)):
 )
 async def list_units(prof: dict = Depends(get_professor)):
     db = get_db()
-    query = db.collection("units").where("professor_id", "==", prof["sub"]).order_by("created_at", direction="DESCENDING")
+    # order_by를 쓰면 Firestore 복합 색인이 필요하므로 정렬은 메모리에서 한다
+    query = db.collection("units").where("professor_id", "==", prof["sub"])
     units = [d.to_dict() async for d in query.stream()]
+    units.sort(key=lambda u: u.get("created_at", ""), reverse=True)
     return ok(units)
 
 
@@ -72,7 +74,7 @@ async def get_unit(unit_id: str, prof: dict = Depends(get_professor)):
     "/{unit_id}/supplement",
     status_code=202,
     summary="[교수] 보충자료 AI 생성 요청 (비동기)",
-    description="202와 `job_id`를 반환합니다. 완료되면 `job_id`와 같은 ID로 보충자료가 생성됩니다 (`GET /api/v1/jobs/{job_id}`로 폴링).",
+    description="202와 `jobId`를 반환합니다. 완료되면 `jobId`와 같은 ID로 보충자료가 생성됩니다 (`GET /api/v1/jobs/{jobId}`를 폴링, WebSocket 알림 없음).",
     responses=R(success({"job_id": "job-uuid", "type": "SUPPLEMENT"}, 202, "작업 접수됨"), errors(403, 404)),
 )
 async def create_supplement(unit_id: str, prof: dict = Depends(get_professor)):
@@ -103,7 +105,6 @@ async def create_supplement(unit_id: str, prof: dict = Depends(get_professor)):
 async def _run_supplement(job_id: str, unit_id: str, unit_data: dict, db):
     from app.core.config import settings
     from app.services.ai.supplement_service import generate_supplement
-    from app.ws.event_bus import publish
 
     from app.services.ai._common import describe, logger, with_retry
 
@@ -138,11 +139,9 @@ async def _run_supplement(job_id: str, unit_id: str, unit_data: dict, db):
         await db.collection("jobs").document(job_id).update({"status": "FAILED"})
         return
 
-    await publish(unit_id, {
-        "event": "job.completed",
-        "data": {"job_id": job_id, "unit_id": unit_id},
-        "ts": now.isoformat(),
-    })
+    # 보충자료 생성은 특정 회차에 속하지 않아 WebSocket으로 알릴 대상이 없다
+    # (기존 코드는 unit_id를 회차 id 자리에 넣어 아무도 받지 못했음).
+    # 프론트는 GET /jobs/{jobId}를 폴링해 COMPLETED를 확인한다.
 
 
 @router.delete(

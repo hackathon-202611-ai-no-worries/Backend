@@ -24,11 +24,17 @@ async def disconnect(session_id: str, ws: WebSocket):
     conns.pop(ws, None)
 
 
-async def publish(session_id: str, payload: dict, only_to: str | None = None):
+async def publish(
+    session_id: str,
+    payload: dict,
+    only_to: str | None = None,
+    professors_only: bool = False,
+):
     """
     only_to: anon_id — question.blocked처럼 특정 학생에게만 보낼 때.
     only_to가 지정된 경우 해당 anon_id의 연결에만 발송하며,
     대상이 없더라도 전체 발송하지 않는다.
+    professors_only: job.completed처럼 교수 연결(anon_id 없음)에만 보낼 때.
     """
     conns = _connections.get(session_id, {})
     text = json.dumps(payload, ensure_ascii=False, default=str)
@@ -36,6 +42,8 @@ async def publish(session_id: str, payload: dict, only_to: str | None = None):
 
     for ws, aid in list(conns.items()):
         if only_to is not None and aid != only_to:
+            continue
+        if professors_only and aid is not None:
             continue
         try:
             await ws.send_text(text)
