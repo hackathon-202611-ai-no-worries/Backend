@@ -100,11 +100,11 @@ async def end_session(session_id: str, prof: dict = Depends(get_professor)):
     if data["status"] != SessionStatus.ACTIVE:
         return err("CONFLICT", "ACTIVE 상태의 회차만 종료할 수 있습니다.", 409)
 
+    ended_at = datetime.now(timezone.utc)
     await ref.update({"status": SessionStatus.ENDED})
     from app.ws.event_bus import publish
     await publish(session_id, {"event": "session.ended", "data": {"session_id": session_id}})
-    from app.services.concept_score_service import accumulate_concept_scores
-    await accumulate_concept_scores(session_id, prof["sub"], db)
+
     return ok({"session_id": session_id, "status": SessionStatus.ENDED})
 
 
@@ -158,6 +158,7 @@ async def join_session(body: JoinRequest):
         "session_title": session["title"],
         "nickname": nickname,
     })
+
 
 
 
