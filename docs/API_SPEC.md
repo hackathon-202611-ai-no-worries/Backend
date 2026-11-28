@@ -158,7 +158,11 @@ WS 이벤트 `question.created` 발행됨 (anonId 미포함).
 
 **Response 200**
 ```json
-[{ "id": "...", "content": "...", "status": "OPEN", "upvoteCount": 3, ... }]
+[{
+  "id": "...", "content": "...", "status": "OPEN",
+  "upvoteCount": 3, "answerContent": null,
+  "clusterId": null, "aiStatus": "PENDING", "createdAt": "..."
+}]
 ```
 
 ---
@@ -189,6 +193,33 @@ WS 이벤트 `question.upvoted` 발행됨.
 ```json
 { "questionId": "uuid", "upvoteCount": 4 }
 ```
+
+---
+
+### PATCH `/sessions/{sessionId}/questions/{questionId}/answer`
+교수 답변 작성  
+헤더: `Authorization: Bearer <accessToken>`
+
+> **답변 수정 정책**: 이미 답변된 질문(`status: ANSWERED`)에 재호출 시 덮어쓰기 허용 (기존 `PATCH /status`와 동일한 관대한 정책). 수정 금지가 필요한 경우 별도 팀 협의 후 반영.
+
+**Request**
+```json
+{ "answerContent": "미분은 순간 변화율입니다." }
+```
+
+**Response 200**
+```json
+{ "questionId": "uuid", "answerContent": "미분은 순간 변화율입니다.", "status": "ANSWERED" }
+```
+
+WS 이벤트 `question.answered` 발행됨.
+
+**에러**
+| 상태 | code | 조건 |
+|------|------|------|
+| 403 | FORBIDDEN | 소유 교수 아님 또는 학생 토큰 |
+| 404 | NOT_FOUND | 질문 없음 |
+| 422 | VALIDATION_ERROR | 빈 답변 / 공백만 |
 
 ---
 
@@ -326,6 +357,7 @@ WS 이벤트 `job.completed` 발행됨 (완료 시, 교수에게만).
 |-------|------|------|
 | `question.created` | 전체 | `{ questionId, content, aiStatus, upvoteCount, createdAt }` |
 | `question.upvoted` | 전체 | `{ questionId, upvoteCount }` |
+| `question.answered` | 전체 | `{ questionId, answerContent }` |
 | `question.blocked` | 작성자만 | `{ questionId, reason }` |
 | `cluster.updated` | 전체 | `{ clusterId, rank }` |
 | `cluster.top_changed` | 전체 | `{ sessionId }` |
