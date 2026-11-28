@@ -1,0 +1,89 @@
+# Dev C 담당: 재설명 초안 생성 (FEAT-031)
+import uuid
+import asyncio
+from datetime import datetime, timezone
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel
+
+from app.core.deps import get_professor
+from app.core.firebase import get_db
+from app.core.responses import accepted, ok, err
+from app.services.ai.explanation_service import generate_explanation
+from app.ws.event_bus import publish
+
+router = APIRouter()
+
+
+class ExplanationRequest(BaseModel):
+    style: str
+    target_level: str
+    max_length: int = 600
+
+
+@router.post("/clusters/{cluster_id}/explanation")
+async def create_explanation(
+    cluster_id: str,
+    body: ExplanationRequest,
+    prof: dict = Depends(get_professor),
+):
+    db = get_db()
+    cluster_doc = await db.collection("clusters").document(cluster_id).get()
+    if not cluster_doc.exists:
+        return err("NOT_FOUND", "클러스터를 찾을 수 없습니다.", 404)
+
+    cluster = cluster_doc.to_dict()
+    # 교수 소유 확인
+    session_doc = await db.collection("sessions").document(cluster["session_id"]).get()
+    if not session_doc.exists or session_doc.to_dict()["professor_id"] != prof["sub"]:
+        return err("FORBIDDEN", "권한이 없습니다.", 403)
+
+    job_id = str(uuid.uuid4())
+    now = datetime.now(timezone.utc)
+    job = {
+        "id": job_id,
+        "type": "EXPLANATION_DRAFT",
+        "cluster_id": cluster_id,
+        "session_id": cluster["session_id"],
+        "professor_id": prof["sub"],
+        "status": "PENDING",
+        "result": None,
+        "created_at": now.isoformat(),
+    }
+    await db.collection("jobs").document(job_id).set(job)
+
+    asyncio.create_task(_run_explanation(job_id, cluster, body, db))
+    return accepted({"job_id": job_id, "type": "EXPLANATION_DRAFT"})
+
+
+@router.get("/jobs/{job_id}")
+async def get_job(job_id: str, prof: dict = Depends(get_professor)):
+    db = get_db()
+    doc = await db.collection("jobs").document(job_id).get()
+    if not doc.exists:
+        return err("NOT_FOUND", "작업을 찾을 수 없습니다.", 404)
+    data = doc.to_dict()
+    if data["professor_id"] != prof["sub"]:
+        return err("FORBIDDEN", "권한이 없습니다.", 403)
+    return ok(data)
+
+
+async def _run_explanation(job_id: str, cluster: dict, body: ExplanationRequest, db):
+    from app.core.config import settings
+    await db.collection("jobs").document(job_id).update({"status": "PROCESSING"})
+
+    for attempt in range(settings.AI_MAX_RETRIES):
+        try:
+            result = await generate_explanation(cluster, body.style, body.target_level, body.max_length)
+            await db.collection("jobs").document(job_id).update({
+                "status": "COMPLETED",
+                "result": result,
+            })
+            await publish(cluster["session_id"], {
+                "event": "job.completed",
+                "data": {"job_id": job_id, "result": result},
+                "ts": datetime.now(timezone.utc).isoformat(),
+            })
+            return
+        except Exception:
+            if attempt == settings.AI_MAX_RETRIES - 1:
+                await db.collection("jobs").document(job_id).update({"status": "FAILED"})

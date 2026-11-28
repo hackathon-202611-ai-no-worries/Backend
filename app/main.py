@@ -1,0 +1,32 @@
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.core.config import settings
+from app.api.v1.auth import router as auth_router
+from app.api.v1.sessions import router as sessions_router
+from app.api.v1.questions import router as questions_router
+from app.api.v1.clusters import router as clusters_router
+from app.api.v1.jobs import router as jobs_router
+from app.ws.handler import router as ws_router
+
+app = FastAPI(title="헷갈림 지도 API", version="1.0.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.CORS_ORIGINS,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.include_router(auth_router, prefix="/api/v1/auth", tags=["auth"])
+app.include_router(sessions_router, prefix="/api/v1/sessions", tags=["sessions"])
+app.include_router(questions_router, prefix="/api/v1/questions", tags=["questions"])
+app.include_router(clusters_router, prefix="/api/v1/clusters", tags=["clusters"])
+app.include_router(jobs_router, prefix="/api/v1/jobs", tags=["jobs"])
+app.include_router(ws_router, tags=["websocket"])
+
+
+@app.get("/health")
+def health():
+    return {"success": True, "data": {"status": "ok"}}
