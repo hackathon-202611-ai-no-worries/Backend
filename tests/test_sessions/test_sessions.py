@@ -144,6 +144,79 @@ async def test_join_session_invalid_code(client):
     assert resp.status_code == 404
 
 
+@pytest.mark.asyncio
+async def test_list_sessions(client):
+    doc1 = _make_doc(True, SESSION_DATA)
+    doc2 = _make_doc(True, {**SESSION_DATA, "id": "sess-002", "title": "두번째 수업"})
+
+    mock_query = MagicMock()
+    mock_query.stream = MagicMock(return_value=aiter([doc1, doc2]))
+
+    with patch("app.api.v1.sessions.routes.get_db") as mock_get_db:
+        db = mock_get_db.return_value
+        db.collection.return_value.where.return_value.order_by.return_value = mock_query
+        resp = await client.get("/api/v1/sessions", headers=HEADERS)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["success"] is True
+    assert len(body["data"]) == 2
+
+
+@pytest.mark.asyncio
+async def test_list_sessions_empty(client):
+    mock_query = MagicMock()
+    mock_query.stream = MagicMock(return_value=aiter([]))
+
+    with patch("app.api.v1.sessions.routes.get_db") as mock_get_db:
+        db = mock_get_db.return_value
+        db.collection.return_value.where.return_value.order_by.return_value = mock_query
+        resp = await client.get("/api/v1/sessions", headers=HEADERS)
+
+    assert resp.status_code == 200
+    assert resp.json()["data"] == []
+
+
+@pytest.mark.asyncio
+async def test_get_session(client):
+    doc = _make_doc(True, SESSION_DATA)
+    mock_ref = AsyncMock()
+    mock_ref.get = AsyncMock(return_value=doc)
+
+    with patch("app.api.v1.sessions.routes.get_db") as mock_get_db:
+        mock_get_db.return_value.collection.return_value.document.return_value = mock_ref
+        resp = await client.get("/api/v1/sessions/sess-001", headers=HEADERS)
+
+    assert resp.status_code == 200
+    assert resp.json()["data"]["id"] == "sess-001"
+
+
+@pytest.mark.asyncio
+async def test_get_session_not_found(client):
+    doc = _make_doc(False)
+    mock_ref = AsyncMock()
+    mock_ref.get = AsyncMock(return_value=doc)
+
+    with patch("app.api.v1.sessions.routes.get_db") as mock_get_db:
+        mock_get_db.return_value.collection.return_value.document.return_value = mock_ref
+        resp = await client.get("/api/v1/sessions/no-such", headers=HEADERS)
+
+    assert resp.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_get_session_forbidden(client):
+    doc = _make_doc(True, {**SESSION_DATA, "professor_id": "other-prof"})
+    mock_ref = AsyncMock()
+    mock_ref.get = AsyncMock(return_value=doc)
+
+    with patch("app.api.v1.sessions.routes.get_db") as mock_get_db:
+        mock_get_db.return_value.collection.return_value.document.return_value = mock_ref
+        resp = await client.get("/api/v1/sessions/sess-001", headers=HEADERS)
+
+    assert resp.status_code == 403
+
+
 def aiter(iterable):
     async def _gen():
         for item in iterable:
