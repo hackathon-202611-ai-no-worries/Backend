@@ -45,6 +45,8 @@ def _to_response(q: dict) -> dict:
     }
 
 
+# ── #5 담당: 질문 작성 / 목록 조회 ───────────────────────────────────────────
+
 @router.post("/sessions/{session_id}/questions")
 async def create_question(
     session_id: str,
@@ -128,7 +130,7 @@ async def list_questions(
     return ok(questions)
 
 
-# ── #6 담당: 공감 / 질문 상태 변경 (수정 예정) ───────────────────────────────
+# ── #6 담당: 공감 / 질문 상태 변경 ───────────────────────────────────────────
 
 @router.post("/sessions/{session_id}/questions/{question_id}/upvote")
 async def upvote_question(
@@ -136,6 +138,10 @@ async def upvote_question(
     question_id: str,
     student: dict = Depends(get_student),
 ):
+    # 학생 JWT session_id 검증 (FEAT-017)
+    if student.get("session_id") != session_id:
+        return err("FORBIDDEN", "해당 회차에 참여하지 않은 학생입니다.", 403)
+
     db = get_db()
     anon_id = student["sub"]
 
@@ -149,25 +155,32 @@ async def upvote_question(
     if not q_doc.exists:
         return err("NOT_FOUND", "질문을 찾을 수 없습니다.", 404)
 
-    await upvote_ref.set({"question_id": question_id, "anon_id": anon_id})
-    await q_ref.update({"upvote_count": q_doc.to_dict()["upvote_count"] + 1})
+    # 질문이 해당 회차 소속인지 검증
+    q_data = q_doc.to_dict()
+    if q_data["session_id"] != session_id:
+        return err("FORBIDDEN", "해당 회차의 질문이 아닙니다.", 403)
 
-    new_count = q_doc.to_dict()["upvote_count"] + 1
-    from datetime import timezone
+    # 공감 등록 + 원자적 카운터 증가 (Increment transform)
+    from firebase_admin import firestore as _fs
+    await upvote_ref.set({"question_id": question_id, "anon_id": anon_id})
+    await q_ref.update({"upvote_count": _fs.Increment(1)})
+    new_count = q_data["upvote_count"] + 1
+
     now = datetime.now(timezone.utc)
+    # WS 이벤트: API 명세 camelCase
     await publish(session_id, {
         "event": "question.upvoted",
-        "data": {"question_id": question_id, "upvote_count": new_count},
+        "data": {"questionId": question_id, "upvoteCount": new_count},
         "ts": now.isoformat(),
     })
 
-    # 클러스터 점수 재계산 트리거
-    cluster_id = q_doc.to_dict().get("cluster_id")
+    # 클러스터 점수 재계산 트리거 (Dev C 연동)
+    cluster_id = q_data.get("cluster_id")
     if cluster_id:
         from app.services.confusion_score import recalculate
         await recalculate(session_id, cluster_id, db)
 
-    return ok({"question_id": question_id, "upvote_count": new_count})
+    return ok({"questionId": question_id, "upvoteCount": new_count})
 
 
 @router.delete("/sessions/{session_id}/questions/{question_id}/upvote")
@@ -176,26 +189,41 @@ async def remove_upvote(
     question_id: str,
     student: dict = Depends(get_student),
 ):
+    # 학생 JWT session_id 검증
+    if student.get("session_id") != session_id:
+        return err("FORBIDDEN", "해당 회차에 참여하지 않은 학생입니다.", 403)
+
     db = get_db()
     anon_id = student["sub"]
     upvote_ref = db.collection("upvotes").document(f"{question_id}_{anon_id}")
     if not (await upvote_ref.get()).exists:
         return err("CONFLICT", "공감한 적이 없습니다.", 409)
 
-    await upvote_ref.delete()
     q_ref = db.collection("questions").document(question_id)
     q_doc = await q_ref.get()
-    new_count = max(0, q_doc.to_dict()["upvote_count"] - 1)
-    await q_ref.update({"upvote_count": new_count})
+    if not q_doc.exists:
+        return err("NOT_FOUND", "질문을 찾을 수 없습니다.", 404)
 
-    from datetime import timezone
+    q_data = q_doc.to_dict()
+
+    # 공감 취소 + 원자적 카운터 감소 (음수 방지: 현재 값이 0이면 0 유지)
+    from firebase_admin import firestore as _fs
+    await upvote_ref.delete()
+    current_count = q_data["upvote_count"]
+    if current_count > 0:
+        await q_ref.update({"upvote_count": _fs.Increment(-1)})
+        new_count = current_count - 1
+    else:
+        new_count = 0
+
     now = datetime.now(timezone.utc)
+    # WS 이벤트: API 명세 camelCase
     await publish(session_id, {
         "event": "question.upvoted",
-        "data": {"question_id": question_id, "upvote_count": new_count},
+        "data": {"questionId": question_id, "upvoteCount": new_count},
         "ts": now.isoformat(),
     })
-    return ok({"question_id": question_id, "upvote_count": new_count})
+    return ok({"questionId": question_id, "upvoteCount": new_count})
 
 
 class StatusUpdate(BaseModel):
@@ -216,8 +244,13 @@ async def update_question_status(
         return err("FORBIDDEN", "권한이 없습니다.", 403)
 
     q_ref = db.collection("questions").document(question_id)
-    if not (await q_ref.get()).exists:
+    q_doc = await q_ref.get()
+    if not q_doc.exists:
         return err("NOT_FOUND", "질문을 찾을 수 없습니다.", 404)
 
+    # 질문이 해당 회차 소속인지 검증
+    if q_doc.to_dict()["session_id"] != session_id:
+        return err("FORBIDDEN", "해당 회차의 질문이 아닙니다.", 403)
+
     await q_ref.update({"status": body.status})
-    return ok({"question_id": question_id, "status": body.status})
+    return ok({"questionId": question_id, "status": body.status})
