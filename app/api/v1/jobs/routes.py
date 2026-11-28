@@ -7,6 +7,7 @@ from pydantic import AliasChoices, BaseModel, Field
 
 from app.core.deps import get_professor
 from app.core.firebase import get_db
+from fastapi.responses import Response
 from app.core.responses import accepted, ok, err
 from app.core.openapi_docs import success, errors, responses as R
 from app.services.ai.explanation_service import generate_explanation
@@ -87,6 +88,37 @@ async def get_job(job_id: str, prof: dict = Depends(get_professor)):
     if data["professor_id"] != prof["sub"]:
         return err("FORBIDDEN", "권한이 없습니다.", 403)
     return ok(data)
+
+
+@router.get(
+    "/jobs/{job_id}/pdf",
+    summary="[교수] 재설명 초안 PDF 다운로드",
+    description="COMPLETED 상태인 재설명 초안을 PDF로 반환합니다.",
+    response_class=Response,
+)
+async def get_job_pdf(job_id: str, prof: dict = Depends(get_professor)):
+    from app.services.pdf_service import generate_explanation_pdf
+
+    db = get_db()
+    doc = await db.collection("jobs").document(job_id).get()
+    if not doc.exists:
+        return err("NOT_FOUND", "작업을 찾을 수 없습니다.", 404)
+    data = doc.to_dict()
+    if data["professor_id"] != prof["sub"]:
+        return err("FORBIDDEN", "권한이 없습니다.", 403)
+    if data.get("status") != "COMPLETED" or not data.get("result"):
+        return err("NOT_READY", "아직 생성 완료되지 않은 작업입니다.", 409)
+
+    cluster_doc = await db.collection("clusters").document(data["cluster_id"]).get()
+    cluster = cluster_doc.to_dict() if cluster_doc.exists else {}
+
+    pdf_bytes = generate_explanation_pdf(cluster, data["result"])
+    filename = f"explanation_{job_id[:8]}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 async def _run_explanation(job_id: str, cluster: dict, body: ExplanationRequest, db):

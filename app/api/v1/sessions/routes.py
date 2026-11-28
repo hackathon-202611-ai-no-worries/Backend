@@ -14,6 +14,7 @@ from app.core.responses import ok, created, err
 from app.core.openapi_docs import success, errors, SESSION_EXAMPLE, responses as R
 from app.models.session import SessionCreate, SessionStatus
 from app.services.qr_service import generate_qr
+from app.services.pdf_service import generate_report_pdf
 from app.core.config import settings
 
 router = APIRouter()
@@ -350,6 +351,38 @@ async def get_session_timeline(session_id: str, prof: dict = Depends(get_profess
         current += timedelta(minutes=1)
 
     return ok(result)
+
+
+@router.get(
+    "/{session_id}/report/pdf",
+    summary="[교수] 수업 리포트 PDF 다운로드",
+    description="AI가 분석한 클러스터 혼란도 순위와 수업 통계를 PDF로 반환합니다.",
+    response_class=Response,
+)
+async def get_report_pdf(session_id: str, prof: dict = Depends(get_professor)):
+    db = get_db()
+    session_doc = await db.collection("sessions").document(session_id).get()
+    if not session_doc.exists:
+        return err("NOT_FOUND", "세션을 찾을 수 없습니다.", 404)
+    session_data = session_doc.to_dict()
+    if session_data["professor_id"] != prof["sub"]:
+        return err("FORBIDDEN", "권한이 없습니다.", 403)
+
+    report_doc = await db.collection("reports").document(session_id).get()
+    report_data = report_doc.to_dict() if report_doc.exists else {}
+
+    clusters = [
+        d.to_dict()
+        async for d in db.collection("clusters").where("session_id", "==", session_id).stream()
+    ]
+
+    pdf_bytes = generate_report_pdf(session_data, report_data, clusters)
+    filename = f"report_{session_id[:8]}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.get(
