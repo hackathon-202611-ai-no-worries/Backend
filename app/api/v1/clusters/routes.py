@@ -40,6 +40,7 @@ async def get_top_clusters(
             "question_count": c.get("question_count", 0),
             "unique_student_count": c.get("unique_student_count", 0),
             "confusion_score": c.get("confusion_score", 0),
+            "unit_id": c.get("unit_id"),
             "sample_questions": sample_qs,
         })
 
