@@ -21,6 +21,7 @@ from google.cloud.firestore_v1.async_transaction import async_transactional
 from app.core.deps import get_professor
 from app.core.firebase import get_db
 from app.core.responses import ok, err
+from app.core.openapi_docs import success, errors, SUPPLEMENT_EXAMPLE, responses as R
 from app.ws.event_bus import publish
 
 router = APIRouter()
@@ -53,7 +54,12 @@ async def _run_distribute_transaction(db, supp_ref, now: datetime) -> None:
     await _txn(transaction)
 
 
-@router.post("/sessions/{session_id}/supplements/{supplement_id}/distribute")
+@router.post(
+    "/sessions/{session_id}/supplements/{supplement_id}/distribute",
+    summary="[교수] 보충자료 학생 배포",
+    description="1회만 가능. 성공 시 회차 전체에 `supplement.distributed` 이벤트가 발행됩니다.",
+    responses=R(success({"supplementId": "supp-uuid", "distributed": True, "distributedAt": "2026-11-29T10:40:00+00:00"}), errors(403, 404, 409, 500, s409=("CONFLICT", "이미 배포된 보충자료입니다."))),
+)
 async def distribute_supplement(
     session_id: str,
     supplement_id: str,
@@ -116,7 +122,11 @@ async def distribute_supplement(
     })
 
 
-@router.get("/sessions/{session_id}/supplements/{supplement_id}")
+@router.get(
+    "/sessions/{session_id}/supplements/{supplement_id}",
+    summary="[교수] 보충자료 조회",
+    responses=R(success(SUPPLEMENT_EXAMPLE), errors(403, 404)),
+)
 async def get_supplement(
     session_id: str,
     supplement_id: str,

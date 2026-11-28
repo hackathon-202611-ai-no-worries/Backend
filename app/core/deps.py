@@ -3,7 +3,10 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 from app.core.security import decode_token
 
-bearer = HTTPBearer()
+bearer = HTTPBearer(
+    scheme_name="JWT",
+    description="교수 access_token 또는 학생 anon_token (Bearer 접두어 없이 입력)",
+)
 
 
 def get_professor(

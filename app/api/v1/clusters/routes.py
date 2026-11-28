@@ -5,11 +5,24 @@ from fastapi import APIRouter, Depends, Query
 from app.core.deps import get_any_user, get_professor
 from app.core.firebase import get_db
 from app.core.responses import ok, err
+from app.core.openapi_docs import success, errors, responses as R
 
 router = APIRouter()
 
 
-@router.get("/sessions/{session_id}/clusters/top")
+@router.get(
+    "/sessions/{session_id}/clusters/top",
+    summary="[교수/학생] 헷갈림 Top N 클러스터",
+    description="`confusion_score` 내림차순. 각 클러스터마다 OPEN 질문 최대 3개를 샘플로 포함합니다.",
+    responses=R(success({
+        "updated_at": "2026-11-29T10:10:00+00:00",
+        "items": [{
+            "rank": 1, "cluster_id": "cluster-uuid", "title": "스택 vs 큐", "summary": "두 자료구조의 꺼내는 순서 혼동",
+            "question_count": 7, "unique_student_count": 6, "confusion_score": 82.5, "unit_id": "unit-uuid-1",
+            "sample_questions": ["스택과 큐 차이가 뭐예요?", "pop은 어느 쪽에서 빠지나요?"],
+        }],
+    })),
+)
 async def get_top_clusters(
     session_id: str,
     limit: int = Query(default=3, ge=1, le=10),
@@ -50,7 +63,16 @@ async def get_top_clusters(
     })
 
 
-@router.get("/sessions/{session_id}/clusters/{cluster_id}")
+@router.get(
+    "/sessions/{session_id}/clusters/{cluster_id}",
+    summary="[교수] 클러스터 상세",
+    description="클러스터 문서 필드 + 소속 질문 목록(`questions`)을 반환합니다. 질문 필드는 Firestore 원본(snake_case)입니다.",
+    responses=R(success({
+        "id": "cluster-uuid", "session_id": "session-uuid", "title": "스택 vs 큐", "summary": "...",
+        "confusion_score": 82.5, "question_count": 7,
+        "questions": [{"id": "q-uuid", "content": "스택과 큐 차이가 뭐예요?", "status": "OPEN", "upvote_count": 2, "cluster_id": "cluster-uuid"}],
+    }), errors(403, 404)),
+)
 async def get_cluster_detail(
     session_id: str,
     cluster_id: str,

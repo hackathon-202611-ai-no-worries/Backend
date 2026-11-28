@@ -8,6 +8,7 @@ from typing import Optional
 from app.core.deps import get_professor
 from app.core.firebase import get_db
 from app.core.responses import ok, created, accepted, err
+from app.core.openapi_docs import success, errors, UNIT_EXAMPLE, responses as R
 
 router = APIRouter()
 
@@ -17,7 +18,12 @@ class UnitCreate(BaseModel):
     description: Optional[str] = None
 
 
-@router.post("")
+@router.post(
+    "",
+    status_code=201,
+    summary="[교수] 단원 생성",
+    responses=R(success(UNIT_EXAMPLE, 201, "생성됨")),
+)
 async def create_unit(body: UnitCreate, prof: dict = Depends(get_professor)):
     db = get_db()
     unit_id = str(uuid.uuid4())
@@ -34,7 +40,11 @@ async def create_unit(body: UnitCreate, prof: dict = Depends(get_professor)):
     return created(doc)
 
 
-@router.get("")
+@router.get(
+    "",
+    summary="[교수] 내 단원 목록",
+    responses=R(success([UNIT_EXAMPLE])),
+)
 async def list_units(prof: dict = Depends(get_professor)):
     db = get_db()
     query = db.collection("units").where("professor_id", "==", prof["sub"]).order_by("created_at", direction="DESCENDING")
@@ -42,7 +52,11 @@ async def list_units(prof: dict = Depends(get_professor)):
     return ok(units)
 
 
-@router.get("/{unit_id}")
+@router.get(
+    "/{unit_id}",
+    summary="[교수] 단원 상세",
+    responses=R(success(UNIT_EXAMPLE), errors(403, 404)),
+)
 async def get_unit(unit_id: str, prof: dict = Depends(get_professor)):
     db = get_db()
     doc = await db.collection("units").document(unit_id).get()
@@ -54,7 +68,13 @@ async def get_unit(unit_id: str, prof: dict = Depends(get_professor)):
     return ok(data)
 
 
-@router.post("/{unit_id}/supplement")
+@router.post(
+    "/{unit_id}/supplement",
+    status_code=202,
+    summary="[교수] 보충자료 AI 생성 요청 (비동기)",
+    description="202와 `job_id`를 반환합니다. 완료되면 `job_id`와 같은 ID로 보충자료가 생성됩니다 (`GET /api/v1/jobs/{job_id}`로 폴링).",
+    responses=R(success({"job_id": "job-uuid", "type": "SUPPLEMENT"}, 202, "작업 접수됨"), errors(403, 404)),
+)
 async def create_supplement(unit_id: str, prof: dict = Depends(get_professor)):
     db = get_db()
     doc = await db.collection("units").document(unit_id).get()
@@ -118,7 +138,11 @@ async def _run_supplement(job_id: str, unit_id: str, unit_data: dict, db):
                 await db.collection("jobs").document(job_id).update({"status": "FAILED"})
 
 
-@router.delete("/{unit_id}")
+@router.delete(
+    "/{unit_id}",
+    summary="[교수] 단원 삭제",
+    responses=R(success({"deleted": "unit-uuid-1"}), errors(403, 404)),
+)
 async def delete_unit(unit_id: str, prof: dict = Depends(get_professor)):
     db = get_db()
     doc = await db.collection("units").document(unit_id).get()
