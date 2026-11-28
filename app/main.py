@@ -22,8 +22,8 @@ app.add_middleware(
 app.include_router(auth_router, prefix="/api/v1/auth", tags=["auth"])
 app.include_router(sessions_router, prefix="/api/v1/sessions", tags=["sessions"])
 app.include_router(questions_router, prefix="/api/v1/questions", tags=["questions"])
-app.include_router(clusters_router, prefix="/api/v1/clusters", tags=["clusters"])
-app.include_router(jobs_router, prefix="/api/v1/jobs", tags=["jobs"])
+app.include_router(clusters_router, prefix="/api/v1", tags=["clusters"])
+app.include_router(jobs_router, prefix="/api/v1", tags=["jobs"])
 app.include_router(ws_router, tags=["websocket"])
 
 
