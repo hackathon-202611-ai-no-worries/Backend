@@ -77,7 +77,24 @@ async def _process_batch(session_id: str, question_ids: list[str]):
     # 클러스터링 대상: 필터 통과한 질문만
     visible = [q for q in questions if not filtered.get(q["id"], False)]
 
-    # 2. 클러스터 배정 (FEAT-022)
+    # 2. 복합 질문 세분화 (F-03)
+    from app.services.ai.decompose_service import decompose_if_complex
+    decomposed: list[dict] = []
+    still_visible: list[dict] = []
+    for q in visible:
+        try:
+            subs = await decompose_if_complex(q, db)
+            if subs:
+                decomposed.extend(subs)
+            else:
+                still_visible.append(q)
+        except Exception:
+            still_visible.append(q)
+
+    # 하위 질문도 클러스터링 대상에 포함
+    visible = still_visible + decomposed
+
+    # 3. 클러스터 배정 (FEAT-022)
     if visible:
         for attempt in range(settings.AI_MAX_RETRIES):
             try:
