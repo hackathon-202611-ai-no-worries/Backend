@@ -1,11 +1,10 @@
 import json
 import uuid
 from datetime import datetime, timezone
-import anthropic
 from app.core.config import settings
-from app.services.ai._common import extract_json
+from app.services.ai._common import make_client, extract_json
 
-_client = anthropic.AsyncAnthropic(api_key=settings.ANTHROPIC_API_KEY)
+_client = make_client()
 
 # adaptive thinking의 사고 토큰도 max_tokens에 포함되므로 여유를 둔다
 # (작으면 텍스트 블록 없이 끝나 파싱이 실패한다)

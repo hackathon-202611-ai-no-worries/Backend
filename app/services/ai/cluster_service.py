@@ -3,13 +3,12 @@ import json
 import logging
 import uuid
 from datetime import datetime, timezone
-import anthropic
 from app.core.config import settings
-from app.services.ai._common import describe, extract_json, with_retry
+from app.services.ai._common import make_client, describe, extract_json, with_retry
 from app.services.confusion_score import recalculate
 from app.ws.event_bus import publish
 
-_client = anthropic.AsyncAnthropic(api_key=settings.ANTHROPIC_API_KEY)
+_client = make_client()
 logger = logging.getLogger("app.ai")
 
 

@@ -1,10 +1,9 @@
 # Dev C 담당: 부적절 질문 AI 필터 (FEAT-020)
 import json
-import anthropic
 from app.core.config import settings
-from app.services.ai._common import extract_json
+from app.services.ai._common import make_client, extract_json
 
-_client = anthropic.AsyncAnthropic(api_key=settings.ANTHROPIC_API_KEY)
+_client = make_client()
 
 
 async def filter_questions(questions: list[dict]) -> dict[str, bool]:
