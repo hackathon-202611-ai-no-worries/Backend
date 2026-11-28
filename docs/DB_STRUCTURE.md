@@ -1,4 +1,4 @@
-﻿# Firestore DB 구조
+# Firestore DB 구조
 
 ## 컬렉션 개요
 
@@ -14,7 +14,12 @@ units/{unit_id}
 supplements/{supplement_id}
 reports/{session_id}
 concept_scores/{professor_id}_{unit_id}
+concepts/{concept_id}                    # 2차 추가
+concept_stats/{concept_id}_{session_id}  # 2차 추가
 ```
+
+> **2차 추가**로 표시한 필드·컬렉션은 아직 코드에 없습니다. 기능 ID(F-xx)는 `README.md`의 "추가 예정" 표를 따릅니다.
+> Firestore는 스키마가 없어 마이그레이션은 필요 없지만, 기존 문서에는 새 필드가 없으므로 읽을 때 `.get("필드", 기본값)`으로 읽어야 합니다.
 
 ---
 
@@ -46,6 +51,8 @@ concept_scores/{professor_id}_{unit_id}
 | join_url | string | 입장 URL |
 | participant_count | number | 참여 인원 수 |
 | created_at | string (ISO 8601 UTC) | 생성 시각 |
+| started_at | string \| null | **2차 추가** (F-01) 질문 받기 시작 시각. 타임라인 기준점 |
+| ended_at | string \| null | **2차 추가** (F-01) 수업 종료 시각 |
 
 ### sessions/{session_id}/participants/{anon_id}
 
@@ -74,6 +81,9 @@ concept_scores/{professor_id}_{unit_id}
 | upvote_count | number | 공감 수 |
 | answer_content | string \| null | 교수 답변 내용 (F-02, 없으면 null) |
 | created_at | string (ISO 8601 UTC) | 작성 시각 |
+| answered_at | string \| null | **2차 추가** (F-02) 답변 시각 |
+
+> 질문 목록 API는 `anon_id`만 빼고 문서를 그대로 응답합니다. 내부용 필드를 추가하면 응답에서도 함께 제외해야 합니다.
 
 ---
 
@@ -83,6 +93,8 @@ concept_scores/{professor_id}_{unit_id}
 |------|------|------|
 | question_id | string | 공감된 질문 id |
 | anon_id | string | 공감한 익명 사용자 (내부용) |
+| session_id | string | **2차 추가** (F-07) 소속 회차 id. 타임라인 집계용 |
+| created_at | string (ISO 8601 UTC) | **2차 추가** (F-07) 공감 시각 |
 
 > 문서 ID = `{question_id}_{anon_id}` → 중복 공감 방지
 
@@ -103,6 +115,7 @@ concept_scores/{professor_id}_{unit_id}
 | unit_id | string \| null | 배정된 단원 id (F-05) |
 | status | string | ACTIVE |
 | updated_at | string (ISO 8601 UTC) | 마지막 갱신 시각 |
+| concept_id | string \| null | **2차 추가** (F-05) AI가 배정한 개념 id. 개념 목록이 없으면 null |
 
 ### confusionScore 산식 (POL-001)
 ```
@@ -120,12 +133,14 @@ score = 100 × (0.5·reach + 0.3·volume + 0.2·unresolved)
 |------|------|------|
 | id | string (UUID) | 작업 식별자 |
 | type | string | EXPLANATION_DRAFT \| SUPPLEMENT |
-| cluster_id | string | 대상 클러스터 id |
+| cluster_id | string \| null | 대상 클러스터 id (SUPPLEMENT는 null) |
 | session_id | string | 대상 세션 id |
 | professor_id | string | 요청 교수 id |
 | status | string | PENDING \| PROCESSING \| COMPLETED \| FAILED |
 | result | object \| null | 완료 시 초안 내용 |
 | created_at | string (ISO 8601 UTC) | 생성 시각 |
+| concept_id | string \| null | **2차 추가** (F-09) 보충자료 대상 개념 id |
+| completed_at | string \| null | **2차 추가** 완료 시각. 재설명 전후 비교 기준 |
 
 ### result 구조 (COMPLETED 시)
 ```json
@@ -136,8 +151,6 @@ score = 100 × (0.5·reach + 0.3·volume + 0.2·unresolved)
   "check_question": "이해 확인 질문"
 }
 ```
-
----
 
 ---
 
@@ -192,7 +205,7 @@ score = 100 × (0.5·reach + 0.3·volume + 0.2·unresolved)
 
 ## concept_scores/{professor_id}_{unit_id}
 
-> F-06: 개념별 이해도 점수 (회차 간 누적)
+> F-06: 단원별 이해도 점수 (회차 간 누적)
 
 | 필드 | 타입 | 설명 |
 |------|------|------|
@@ -202,6 +215,36 @@ score = 100 × (0.5·reach + 0.3·volume + 0.2·unresolved)
 | unique_student_count | number | 누적 고유 학생 수 |
 | unresolved_ratio | number | 미답변 비율 |
 | score | number | 0~100 이해도 점수 |
+| updated_at | string (ISO 8601 UTC) | 마지막 갱신 시각 |
+
+---
+
+## concepts/{concept_id} — 2차 추가 (F-04)
+
+| 필드 | 타입 | 설명 |
+|------|------|------|
+| id | string (UUID) | 개념 식별자 |
+| unit_id | string | 소속 단원 id |
+| professor_id | string | 소유 교수 id |
+| name | string | 개념명 (예: 기저 조건) |
+| description | string | 개념 설명. AI 매핑 프롬프트에 사용 |
+| created_at | string (ISO 8601 UTC) | 생성 시각 |
+
+---
+
+## concept_stats/{concept_id}_{session_id} — 2차 추가 (F-06)
+
+회차별 개념 이해도. 문서 ID 조합으로 회차당 개념 하나만 존재.
+
+| 필드 | 타입 | 설명 |
+|------|------|------|
+| concept_id | string | 개념 id |
+| session_id | string | 회차 id |
+| unit_id | string | 단원 id |
+| question_count | number | 해당 개념 질문 수 |
+| unique_student_count | number | 질문자 + 공감자 고유 인원 |
+| unresolved_count | number | 미답변 질문 수 |
+| understanding_score | number | 0~100 이해도 (낮을수록 보충 필요) |
 | updated_at | string (ISO 8601 UTC) | 마지막 갱신 시각 |
 
 ---
@@ -217,3 +260,8 @@ score = 100 × (0.5·reach + 0.3·volume + 0.2·unresolved)
 | upvotes | question_id |
 | units | professor_id + created_at (내림차순) |
 | concept_scores | professor_id |
+| sessions | professor_id + created_at (내림차순) — **2차 추가** (F-01) |
+| questions | session_id + created_at — **2차 추가** (F-07) |
+| upvotes | session_id + created_at — **2차 추가** (F-07) |
+| concepts | unit_id — **2차 추가** (F-04) |
+| concept_stats | concept_id + session_id — **2차 추가** (F-06) |
