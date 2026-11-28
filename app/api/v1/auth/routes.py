@@ -19,7 +19,7 @@ class LoginRequest(BaseModel):
     "/login",
     summary="교수 로그인",
     description="이메일/비밀번호로 교수 JWT를 발급합니다. 이후 Authorize에 `access_token`을 입력하세요.",
-    responses=R(success({"access_token": "eyJhbGciOi...", "token_type": "bearer"}), errors(401, s401=("UNAUTHORIZED", "이메일 또는 비밀번호가 잘못되었습니다."))),
+    responses=R(success({"access_token": "eyJhbGciOi...", "token_type": "bearer"}, raw=True), errors(401, s401=("UNAUTHORIZED", "이메일 또는 비밀번호가 잘못되었습니다."))),
 )
 async def login(body: LoginRequest):
     db = get_db()
@@ -37,4 +37,5 @@ async def login(body: LoginRequest):
         "email": body.email,
         "role": "PROFESSOR",
     })
-    return ok({"access_token": token, "token_type": "bearer"})
+    # 명세상 로그인 응답만 OAuth 관례대로 snake_case
+    return ok({"access_token": token, "token_type": "bearer"}, raw=True)

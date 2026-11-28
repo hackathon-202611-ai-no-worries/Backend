@@ -219,11 +219,11 @@ async def test_answer_student_rejected_403():
 
 
 @pytest.mark.asyncio
-async def test_answer_no_token_403():
+async def test_answer_no_token_401():
     """토큰 없이 호출 → 403"""
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         resp = await client.patch(ANSWER_URL, json={"answerContent": "답변"})
-    assert resp.status_code == 403
+    assert resp.status_code == 401
 
 
 @pytest.mark.asyncio

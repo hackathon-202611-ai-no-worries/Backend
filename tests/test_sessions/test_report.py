@@ -59,8 +59,8 @@ async def test_get_report(client):
         resp = await client.get("/api/v1/sessions/sess-001/report", headers=HEADERS)
 
     assert resp.status_code == 200
-    assert resp.json()["data"]["session_id"] == "sess-001"
-    assert resp.json()["data"]["question_count"] == 5
+    assert resp.json()["data"]["sessionId"] == "sess-001"
+    assert resp.json()["data"]["questionCount"] == 5
 
 
 @pytest.mark.asyncio

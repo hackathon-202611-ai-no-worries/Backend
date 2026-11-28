@@ -2,7 +2,9 @@
 
 > Base URL: `/api/v1`  
 > 공통 응답: `{"success": true, "data": {...}}` / `{"success": false, "error": {"code": "...", "message": "..."}}`  
-> 시간: ISO 8601 UTC | ID: UUID v4 | 필드명: camelCase
+> 시간: ISO 8601 UTC | ID: UUID v4 | 필드명: camelCase (예외: 로그인 응답 `access_token`·`token_type`, 입장 요청 `join_code`)  
+> 요청 필드는 하위 호환을 위해 snake_case도 허용 (`unit_ids`, `scheduled_at`, `target_level`, `max_length`, `joinCode`)  
+> 인증 실패·권한·검증 오류를 포함한 **모든 에러**는 위 `error` 형식으로 응답
 
 ---
 
@@ -401,11 +403,12 @@ WS 이벤트 `job.completed` 발행됨 (완료 시, 교수에게만).
 | `question.upvoted` | 전체 | `{ questionId, upvoteCount }` |
 | `question.answered` | 전체 | `{ questionId, answerContent }` |
 | `question.blocked` | 작성자만 | `{ questionId, reason }` |
+| `question.decomposed` | 전체 | `{ parentQuestionId, questions: [{ questionId, content, aiStatus, upvoteCount, createdAt }] }` — 복합 질문이 하위 질문으로 나뉨. 원 질문은 목록에서 숨기고 하위 질문을 추가 |
 | `supplement.distributed` | 전체 | `{ supplementId, unitId, explanation, examples, checkQuestion }` |
 | `cluster.updated` | 전체 | `{ clusterId, rank }` |
 | `cluster.top_changed` | 전체 | `{ sessionId }` |
 | `session.ended` | 전체 | `{ sessionId }` |
-| `job.completed` | 교수만 | `{ jobId, result }` |
+| `job.completed` | 교수만 | `{ jobId, type, result }` — 재설명 초안(EXPLANATION_DRAFT) 완료 시. 보충자료(SUPPLEMENT) 생성은 회차와 무관하므로 이벤트 없이 `GET /jobs/{jobId}` 폴링 |
 | `pong` | 요청자 | — |
 
 > 모든 이벤트: `{ "event": "...", "data": {...}, "ts": "ISO8601" }`  
@@ -413,13 +416,78 @@ WS 이벤트 `job.completed` 발행됨 (완료 시, 교수에게만).
 
 ---
 
+## 추가 엔드포인트 (구현 기준으로 명세화)
+
+### GET `/sessions`
+내 회차 목록 (최신 생성순)  
+헤더: `Authorization: Bearer <accessToken>`
+
+**Response 200** — `POST /sessions` 응답과 같은 객체의 배열. 추가 필드: `professorId`, `participantCount`, `startedAt`, `endedAt`
+
+### GET `/sessions/{sessionId}`
+회차 상세  
+헤더: `Authorization: Bearer <accessToken>` — 에러: 403, 404
+
+### GET `/sessions/{sessionId}/stats`
+회차 통계  
+헤더: `Authorization: Bearer <accessToken>`
+
+**Response 200**
+```json
+{
+  "participantCount": 32, "questionCount": 18, "answeredCount": 9, "answerRate": 0.5,
+  "upvoteCount": 41, "clusterCount": 4,
+  "aiStatus": { "done": 15, "pending": 2, "failed": 1 }
+}
+```
+
+### GET `/sessions/{sessionId}/timeline`
+분 단위 질문 수 (첫~마지막 질문 사이 빈 분은 0으로 채움, 시각은 UTC `HH:MM`)  
+**Response 200** `[{ "minute": "10:05", "count": 3 }]`
+
+### GET `/sessions/{sessionId}/prior-concepts`
+이해도 점수가 낮은 단원 Top 3 (종료된 이전 회차가 없으면 `[]`)  
+**Response 200** `[{ "unitId": "uuid", "title": "스택과 큐", "score": 42 }]`
+
+### GET `/sessions/{sessionId}/report`
+회차 종료 리포트. `PATCH /sessions/{id}/end` 시 생성됨 (생성 전이면 404)
+
+**Response 200**
+```json
+{
+  "sessionId": "uuid", "title": "...", "endedAt": "...",
+  "participantCount": 12, "questionCount": 10, "aiFailedCount": 0,
+  "topClusters": [{ "clusterId": "uuid", "title": "...", "confusionScore": 72.5, "questionCount": 4 }],
+  "createdAt": "..."
+}
+```
+
+### 단원 `/units`
+헤더: `Authorization: Bearer <accessToken>`
+
+| 메서드 | 경로 | 설명 |
+|---|---|---|
+| POST | `/units` | 생성. Request `{ "title": "스택과 큐", "description": "..." }` → 201 |
+| GET | `/units` | 내 단원 목록 (최신 생성순) |
+| GET | `/units/{unitId}` | 상세 (403, 404) |
+| DELETE | `/units/{unitId}` | 삭제 → `{ "deleted": "unitId" }` |
+| POST | `/units/{unitId}/supplement` | 보충자료 AI 생성 → 202 `{ "jobId", "type": "SUPPLEMENT" }`. 완료 시 `jobId`와 같은 id로 보충자료 생성. `GET /jobs/{jobId}` 폴링 |
+
+단원 객체: `{ "id", "professorId", "title", "description", "createdAt" }`
+
+### GET `/professors/me/concept-scores`
+단원별 누적 이해도 (점수 오름차순, 회차 종료 시 갱신)  
+**Response 200** `[{ "professorId", "unitId", "questionCount", "uniqueStudentCount", "unresolvedRatio", "score", "updatedAt" }]`
+
+---
+
 ## 공통 에러 코드
 
 | HTTP | code | 설명 |
 |------|------|------|
-| 400 | VALIDATION_ERROR | 요청 값 오류 |
-| 401 | UNAUTHORIZED | 인증 실패 / 토큰 만료 |
-| 403 | FORBIDDEN | 권한 없음 |
+| 422 | VALIDATION_ERROR | 요청 값 오류 (`message`에 필드명 포함) |
+| 401 | UNAUTHORIZED | 토큰 없음 / 만료 / 위조, 로그인 실패 |
+| 403 | FORBIDDEN | 권한 없음 (역할 불일치, 소유자 아님) |
 | 404 | NOT_FOUND | 리소스 없음 |
 | 409 | CONFLICT | 중복 |
 | 409 | SESSION_NOT_ACTIVE | 비활성 세션 |

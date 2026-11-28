@@ -35,21 +35,13 @@ def _mock_cluster_response():
     content_block = MagicMock()
     content_block.type = "text"
     content_block.text = json.dumps({
-        "assignments": [
-            {
-                "question_id": "q-001",
-                "cluster_id": "NEW",
-                "new_cluster_title": "자료구조 질문",
-                "new_cluster_summary": "스택 큐 관련",
-                "unit_id": "unit-001",
-            },
-            {
-                "question_id": "q-002",
-                "cluster_id": "NEW",
-                "new_cluster_title": "알고리즘 질문",
-                "new_cluster_summary": "정렬 복잡도 관련",
-                "unit_id": "unit-002",
-            },
+        "results": [
+            {"question_id": "q-001", "blocked": False, "parts": [{
+                "content": "스택과 큐의 차이는?", "cluster_id": "NEW",
+                "new_cluster_title": "자료구조 질문", "new_cluster_summary": "스택 큐 관련", "unit_id": "unit-001"}]},
+            {"question_id": "q-002", "blocked": False, "parts": [{
+                "content": "정렬 알고리즘 복잡도는?", "cluster_id": "NEW",
+                "new_cluster_title": "알고리즘 질문", "new_cluster_summary": "정렬 복잡도 관련", "unit_id": "unit-002"}]},
         ]
     })
     response = MagicMock()
@@ -101,12 +93,12 @@ async def test_cluster_assigns_unit_id():
     db.collection.side_effect = collection_side
 
     with patch("app.services.ai.cluster_service._client") as mock_client, \
-         patch("app.services.ai.cluster_service.recalculate", new=AsyncMock()), \
+         patch("app.services.ai.cluster_service.recalculate_session", new=AsyncMock()), \
          patch("app.services.ai.cluster_service.publish", new=AsyncMock()):
         mock_client.messages.create = AsyncMock(return_value=_mock_cluster_response())
 
-        from app.services.ai.cluster_service import cluster_questions
-        await cluster_questions("sess-001", QUESTIONS, db)
+        from app.services.ai.cluster_service import analyze_batch
+        await analyze_batch("sess-001", QUESTIONS, db)
 
 
 @pytest.mark.asyncio

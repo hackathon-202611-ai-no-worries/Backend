@@ -1,9 +1,8 @@
 # Dev C 담당: 재설명 초안 생성 AI 호출 (FEAT-031)
-import json
-import anthropic
 from app.core.config import settings
+from app.services.ai._common import make_client, extract_json
 
-_client = anthropic.AsyncAnthropic(api_key=settings.ANTHROPIC_API_KEY)
+_client = make_client()
 
 
 async def generate_explanation(
@@ -34,7 +33,4 @@ JSON으로 응답:
         messages=[{"role": "user", "content": prompt}],
     )
 
-    text = next(b.text for b in response.content if b.type == "text")
-    start = text.find("{")
-    end = text.rfind("}") + 1
-    return json.loads(text[start:end])
+    return extract_json(response)

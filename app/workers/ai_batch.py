@@ -1,15 +1,28 @@
 # Dev C 담당: AI 배치 처리 (FEAT-023)
 # 질문 3개 쌓이거나 3초 경과 시 AI 호출
 import asyncio
+import logging
 from collections import defaultdict
-from datetime import datetime, timezone
 
 from app.core.config import settings
 from app.core.firebase import get_db
 
+logger = logging.getLogger("app.ai")
+
 # session_id -> list of question_ids
 _queue: dict[str, list[str]] = defaultdict(list)
 _timers: dict[str, asyncio.Task] = {}
+# 같은 세션의 배치는 한 번에 하나만 처리 → 동시 배치가 같은 주제 클러스터를 중복 생성하지 않게 함
+_locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+# create_task 결과를 보관하지 않으면 실행 도중 GC될 수 있음 (asyncio 문서 경고)
+_background: set[asyncio.Task] = set()
+
+
+def _spawn(coro) -> asyncio.Task:
+    task = asyncio.create_task(coro)
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+    return task
 
 
 async def enqueue_question(session_id: str, question_id: str):
@@ -18,7 +31,7 @@ async def enqueue_question(session_id: str, question_id: str):
     if len(_queue[session_id]) >= settings.AI_BATCH_SIZE:
         await _flush(session_id)
     elif session_id not in _timers or _timers[session_id].done():
-        _timers[session_id] = asyncio.create_task(_timeout_flush(session_id))
+        _timers[session_id] = _spawn(_timeout_flush(session_id))
 
 
 async def _timeout_flush(session_id: str):
@@ -28,79 +41,48 @@ async def _timeout_flush(session_id: str):
 
 
 async def _flush(session_id: str):
-    if session_id in _timers and not _timers[session_id].done():
-        _timers[session_id].cancel()
+    timer = _timers.get(session_id)
+    if timer and not timer.done() and timer is not asyncio.current_task():
+        timer.cancel()
 
     batch = _queue.pop(session_id, [])
     if not batch:
         return
 
-    asyncio.create_task(_process_batch(session_id, batch))
+    _spawn(_run_locked(session_id, batch))
+
+
+async def _run_locked(session_id: str, question_ids: list[str]):
+    async with _locks[session_id]:
+        try:
+            await _process_batch(session_id, question_ids)
+        except Exception:
+            # 여기까지 올라온 예외는 버그이므로 스택까지 남긴다 (질문 본문은 로그에 없음)
+            logger.exception("AI 배치 처리 중 예기치 못한 오류 session=%s", session_id)
+
+
+async def _mark_failed(db, question_ids):
+    for q_id in question_ids:
+        try:
+            await db.collection("questions").document(q_id).update({"ai_status": "FAILED"})
+        except Exception:
+            logger.exception("FAILED 표시 실패 question=%s", q_id)
 
 
 async def _process_batch(session_id: str, question_ids: list[str]):
-    from app.services.ai.filter_service import filter_questions
-    from app.services.ai.cluster_service import cluster_questions
+    from app.services.ai import cluster_service
+    from app.services.ai._common import describe
 
     db = get_db()
-    questions = []
-    for q_id in question_ids:
-        doc = await db.collection("questions").document(q_id).get()
-        if doc.exists:
-            questions.append(doc.to_dict())
-
+    docs = await asyncio.gather(*(db.collection("questions").document(q).get() for q in question_ids))
+    # 이미 처리된 질문(예: 재시도·중복 enqueue)은 다시 분석하지 않는다
+    questions = [d.to_dict() for d in docs if d.exists and d.to_dict().get("ai_status", "PENDING") == "PENDING"]
     if not questions:
         return
 
-    # 1. 필터 (FEAT-020)
-    for attempt in range(settings.AI_MAX_RETRIES):
-        try:
-            filtered = await filter_questions(questions)
-            break
-        except Exception:
-            if attempt == settings.AI_MAX_RETRIES - 1:
-                for q in questions:
-                    await db.collection("questions").document(q["id"]).update({"ai_status": "FAILED"})
-                return
-
-    # HIDDEN 처리
-    from app.ws.event_bus import publish
-    for q_id, is_blocked in filtered.items():
-        if is_blocked:
-            await db.collection("questions").document(q_id).update({"status": "HIDDEN", "ai_status": "DONE"})
-            await publish(session_id, {
-                "event": "question.blocked",
-                "data": {"question_id": q_id, "reason": "부적절한 내용"},
-                "ts": datetime.now(timezone.utc).isoformat(),
-            })
-
-    # 클러스터링 대상: 필터 통과한 질문만
-    visible = [q for q in questions if not filtered.get(q["id"], False)]
-
-    # 2. 복합 질문 세분화 (F-03)
-    from app.services.ai.decompose_service import decompose_if_complex
-    decomposed: list[dict] = []
-    still_visible: list[dict] = []
-    for q in visible:
-        try:
-            subs = await decompose_if_complex(q, db)
-            if subs:
-                decomposed.extend(subs)
-            else:
-                still_visible.append(q)
-        except Exception:
-            still_visible.append(q)
-
-    # 하위 질문도 클러스터링 대상에 포함
-    visible = still_visible + decomposed
-
-    # 3. 클러스터 배정 (FEAT-022)
-    if visible:
-        for attempt in range(settings.AI_MAX_RETRIES):
-            try:
-                await cluster_questions(session_id, visible, db)
-                break
-            except Exception:
-                if attempt == settings.AI_MAX_RETRIES - 1:
-                    for q in visible:
-                        await db.collection("questions").document(q["id"]).update({"ai_status": "FAILED"})
+    # 필터 + 복합 질문 분해 + 클러스터 배정을 AI 호출 1번으로 처리 (재시도는 내부에서 AI 호출만)
+    try:
+        await cluster_service.analyze_batch(session_id, questions, db)
+    except Exception as e:
+        logger.error("질문 분석 실패 session=%s: %s", session_id, describe(e))
+        await _mark_failed(db, [q["id"] for q in questions])

@@ -331,11 +331,11 @@ async def test_distribute_student_rejected_403():
 
 
 @pytest.mark.asyncio
-async def test_distribute_no_token_403():
+async def test_distribute_no_token_401():
     """토큰 없음 → 403"""
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         resp = await client.post(DISTRIBUTE_URL)
-    assert resp.status_code == 403
+    assert resp.status_code == 401
 
 
 @pytest.mark.asyncio

@@ -82,9 +82,9 @@ async def test_get_top_clusters(client):
     items = body["data"]["items"]
     assert len(items) == 1
     assert items[0]["rank"] == 1
-    assert items[0]["cluster_id"] == "cluster-001"
-    assert items[0]["confusion_score"] == 72.5
-    assert "updated_at" in body["data"]
+    assert items[0]["clusterId"] == "cluster-001"
+    assert items[0]["confusionScore"] == 72.5
+    assert "updatedAt" in body["data"]
 
 
 @pytest.mark.asyncio
@@ -182,12 +182,12 @@ async def test_cluster_updated_ws_event():
 
     mock_db = MagicMock()
 
-    ai_response = '{"assignments": [{"question_id": "q-001", "cluster_id": "cluster-001"}]}'
+    ai_response = '{"results": [{"question_id": "q-001", "blocked": false, "parts": [{"content": "질문1", "cluster_id": "cluster-001"}]}]}'
     mock_message = MagicMock()
     mock_message.content = [MagicMock(type="text", text=ai_response)]
 
     with patch("app.services.ai.cluster_service._client") as mock_client, \
-         patch("app.services.ai.cluster_service.recalculate", new_callable=AsyncMock), \
+         patch("app.services.ai.cluster_service.recalculate_session", new_callable=AsyncMock), \
          patch("app.services.ai.cluster_service.publish", new_callable=AsyncMock) as mock_publish:
 
         mock_client.messages.create = AsyncMock(return_value=mock_message)
@@ -202,8 +202,8 @@ async def test_cluster_updated_ws_event():
         mock_db.collection.return_value.document.return_value.update = AsyncMock()
         mock_db.collection.return_value.document.return_value.set = AsyncMock()
 
-        from app.services.ai.cluster_service import cluster_questions
-        await cluster_questions("sess-001", questions, mock_db)
+        from app.services.ai.cluster_service import analyze_batch
+        await analyze_batch("sess-001", questions, mock_db)
 
         events = [call[0][1]["event"] for call in mock_publish.call_args_list]
         assert "cluster.updated" in events
