@@ -5,6 +5,7 @@ import random
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
+from pydantic import BaseModel
 
 from app.core.deps import get_professor, get_any_user
 from app.core.firebase import get_db
@@ -100,10 +101,14 @@ async def get_qr(session_id: str, prof: dict = Depends(get_professor)):
     return Response(content=img_bytes, media_type="image/png")
 
 
+class JoinRequest(BaseModel):
+    join_code: str
+
+
 @router.post("/join")
-async def join_session(body: dict):
+async def join_session(body: JoinRequest):
     """학생 익명 입장 (FEAT-013) — 토큰 불필요"""
-    join_code = body.get("join_code", "").strip().upper()
+    join_code = body.join_code.strip().upper()
     db = get_db()
 
     query = db.collection("sessions").where("join_code", "==", join_code).limit(1)
