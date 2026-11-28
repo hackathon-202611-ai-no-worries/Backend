@@ -31,7 +31,6 @@ JSON으로 응답:
     response = await _client.messages.create(
         model=settings.ANTHROPIC_MODEL,
         max_tokens=2048,
-        thinking={"type": "adaptive"},
         messages=[{"role": "user", "content": prompt}],
     )
 
