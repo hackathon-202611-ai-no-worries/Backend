@@ -12,7 +12,7 @@ from app.core.openapi_docs import success, errors, QUESTION_EXAMPLE, responses a
 from app.models.question import QuestionCreate, QuestionStatus, AiStatus
 from app.ws.event_bus import publish
 from app.workers.ai_batch import enqueue_question
-from app.services.profanity_filter import is_profanity
+from app.services.profanity_filter import is_blocked
 
 router = APIRouter()
 
@@ -96,7 +96,7 @@ async def create_question(
         "created_at": now.isoformat(),
     }
     # 키워드 사전 필터: 명확한 욕설은 AI 없이 즉시 차단 (배치 대기·AI 호출 생략)
-    if is_profanity(body.content):
+    if is_blocked(body.content):
         question["status"] = QuestionStatus.HIDDEN
         question["ai_status"] = AiStatus.DONE
         await db.collection("questions").document(q_id).set(question)
