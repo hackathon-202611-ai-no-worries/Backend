@@ -1,9 +1,10 @@
 import firebase_admin
-from firebase_admin import credentials, firestore
+from firebase_admin import credentials, firestore_async
 
 from app.core.config import settings
 
 _app = None
+_db = None
 
 
 def get_firebase_app():
@@ -16,6 +17,9 @@ def get_firebase_app():
     return _app
 
 
-def get_db() -> firestore.AsyncClient:
-    get_firebase_app()
-    return firestore.AsyncClient(project=settings.FIREBASE_PROJECT_ID)
+def get_db():
+    global _db
+    if _db is None:
+        get_firebase_app()
+        _db = firestore_async.client()
+    return _db
