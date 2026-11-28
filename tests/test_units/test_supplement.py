@@ -37,7 +37,7 @@ async def test_create_supplement(client):
     body = resp.json()
     assert body["success"] is True
     assert body["data"]["type"] == "SUPPLEMENT"
-    assert "job_id" in body["data"]
+    assert "jobId" in body["data"]
 
 
 @pytest.mark.asyncio

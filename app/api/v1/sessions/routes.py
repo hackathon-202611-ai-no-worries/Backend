@@ -5,7 +5,7 @@ import random
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import AliasChoices, BaseModel, Field
 
 from app.core.deps import get_professor, get_any_user
 from app.core.firebase import get_db
@@ -36,8 +36,10 @@ def _join_url(join_code: str) -> str:
 )
 async def list_sessions(prof: dict = Depends(get_professor)):
     db = get_db()
-    docs = db.collection("sessions").where("professor_id", "==", prof["sub"]).order_by("created_at", direction="DESCENDING")
+    # order_by를 쓰면 Firestore 복합 색인이 필요하므로 정렬은 메모리에서 한다
+    docs = db.collection("sessions").where("professor_id", "==", prof["sub"])
     sessions = [d.to_dict() async for d in docs.stream()]
+    sessions.sort(key=lambda s: s.get("created_at", ""), reverse=True)
     return ok(sessions)
 
 
@@ -61,7 +63,7 @@ async def get_session(session_id: str, prof: dict = Depends(get_professor)):
     "",
     status_code=201,
     summary="[교수] 회차 생성",
-    description="READY 상태로 생성되며 6자리 `join_code`와 학생 입장용 `join_url`이 발급됩니다.",
+    description="READY 상태로 생성되며 6자리 `joinCode`와 학생 입장용 `joinUrl`이 발급됩니다.",
     responses=R(success(SESSION_EXAMPLE, 201, "생성됨")),
 )
 async def create_session(body: SessionCreate, prof: dict = Depends(get_professor)):
@@ -104,7 +106,7 @@ async def start_session(session_id: str, prof: dict = Depends(get_professor)):
     if data["status"] != SessionStatus.READY:
         return err("CONFLICT", "READY 상태의 회차만 시작할 수 있습니다.", 409)
 
-    await ref.update({"status": SessionStatus.ACTIVE})
+    await ref.update({"status": SessionStatus.ACTIVE, "started_at": datetime.now(timezone.utc).isoformat()})
     return ok({"session_id": session_id, "status": SessionStatus.ACTIVE})
 
 
@@ -127,9 +129,16 @@ async def end_session(session_id: str, prof: dict = Depends(get_professor)):
         return err("CONFLICT", "ACTIVE 상태의 회차만 종료할 수 있습니다.", 409)
 
     ended_at = datetime.now(timezone.utc)
-    await ref.update({"status": SessionStatus.ENDED})
+    await ref.update({"status": SessionStatus.ENDED, "ended_at": ended_at.isoformat()})
     from app.ws.event_bus import publish
-    await publish(session_id, {"event": "session.ended", "data": {"session_id": session_id}})
+    await publish(session_id, {
+        "event": "session.ended",
+        "data": {"sessionId": session_id},
+        "ts": ended_at.isoformat(),
+    })
+
+    # 종료 리포트·개념 이해도 집계 (실패해도 종료 자체는 성공으로 처리)
+    await _finalize_session(session_id, {**data, "status": SessionStatus.ENDED}, ended_at, prof["sub"], db)
 
     return ok({"session_id": session_id, "status": SessionStatus.ENDED})
 
@@ -137,7 +146,7 @@ async def end_session(session_id: str, prof: dict = Depends(get_professor)):
 @router.get(
     "/{session_id}/qr",
     summary="[교수] 입장 QR 이미지",
-    description="`join_url`을 담은 PNG 이미지를 반환합니다. Authorization 헤더가 필요하므로 `<img src>`로 직접 못 쓰고, fetch → blob URL로 표시하세요.",
+    description="`joinUrl`을 담은 PNG 이미지를 반환합니다. Authorization 헤더가 필요하므로 `<img src>`로 직접 못 쓰고, fetch → blob URL로 표시하세요.",
     responses=R({200: {"description": "PNG 이미지", "content": {"image/png": {}}}}, errors(403, 404)),
 )
 async def get_qr(session_id: str, prof: dict = Depends(get_professor)):
@@ -154,13 +163,14 @@ async def get_qr(session_id: str, prof: dict = Depends(get_professor)):
 
 
 class JoinRequest(BaseModel):
-    join_code: str
+    # 명세는 join_code. camelCase(joinCode)도 허용
+    join_code: str = Field(validation_alias=AliasChoices("join_code", "joinCode"))
 
 
 @router.post(
     "/join",
     summary="[학생] 입장 코드로 익명 입장",
-    description="토큰 없이 호출합니다. 응답의 `anon_token`을 이후 학생 API의 Bearer 토큰과 WebSocket `token`으로 사용하세요. 코드는 대소문자 무관.",
+    description="토큰 없이 호출합니다. 응답의 `anonToken`을 이후 학생 API의 Bearer 토큰과 WebSocket `token`으로 사용하세요. 코드는 대소문자 무관.",
     responses=R(success({"anon_token": "eyJhbGciOi...", "session_id": "session-uuid", "session_title": "자료구조 5주차", "nickname": "익명의 펭귄 42"}), errors(404, s404=("NOT_FOUND", "유효하지 않은 입장 코드입니다."))),
 )
 async def join_session(body: JoinRequest):
@@ -197,6 +207,22 @@ async def join_session(body: JoinRequest):
 
 
 
+
+
+async def _finalize_session(session_id: str, session_data: dict, ended_at: datetime, professor_id: str, db):
+    import logging
+    from app.services.report_service import create_session_report
+    from app.services.concept_score_service import accumulate_concept_scores
+
+    log = logging.getLogger("app.sessions")
+    try:
+        await create_session_report(session_id, session_data, ended_at, db)
+    except Exception:
+        log.exception("회차 리포트 생성 실패 session=%s", session_id)
+    try:
+        await accumulate_concept_scores(session_id, professor_id, db)
+    except Exception:
+        log.exception("개념 이해도 집계 실패 session=%s", session_id)
 
 
 def _random_nickname() -> str:

@@ -6,6 +6,8 @@
 """
 from typing import Any
 
+from app.core.casing import camelize
+
 API_DESCRIPTION = """
 헷갈림 지도 백엔드 API 문서입니다.
 
@@ -26,12 +28,15 @@ API_DESCRIPTION = """
 ```json
 {"success": false, "error": {"code": "NOT_FOUND", "message": "세션을 찾을 수 없습니다."}}
 ```
-⚠️ 토큰 누락·만료·역할 불일치는 인증 단계에서 걸러져 FastAPI 기본 형식으로 옵니다:
-`401 {"detail": "UNAUTHORIZED"}`, `403 {"detail": "FORBIDDEN"}`, 헤더 누락 시 `403 {"detail": "Not authenticated"}`.
-요청 바디 검증 실패는 `422 {"detail": [...]}` 입니다.
+모든 에러가 이 형식입니다:
+- 토큰 없음·만료·위조 → `401 UNAUTHORIZED`
+- 역할 불일치(학생 토큰으로 교수 API 등)·소유자 아님 → `403 FORBIDDEN`
+- 요청 값 검증 실패 → `422 VALIDATION_ERROR` (`message`에 문제 필드 포함)
 
 ## 필드 표기
-현재 엔드포인트마다 snake_case / camelCase가 섞여 있습니다. 각 API의 응답 예시를 기준으로 연동하세요.
+- 응답·요청 필드는 **camelCase** 입니다 (예외: 로그인 응답 `access_token`, 입장 요청 `join_code`).
+- 요청은 기존 snake_case도 당분간 받습니다.
+- 질문 API 경로는 `/api/v1/sessions/{id}/questions...` 입니다. 구 경로 `/api/v1/questions/sessions/...`도 당분간 동작합니다.
 
 ## WebSocket
 `ws(s)://{host}/ws/sessions/{session_id}?token={JWT}` — 교수/학생 토큰 모두 가능.
@@ -45,8 +50,12 @@ API_DESCRIPTION = """
 | `question.created` | `questionId, content, aiStatus, upvoteCount, createdAt` |
 | `question.upvoted` | `questionId, upvoteCount` |
 | `question.answered` | `questionId, answerContent` |
-| `session.ended` | `session_id` |
-| `job.completed` | `job_id, result` |
+| `question.blocked` (작성자만) | `questionId, reason` |
+| `question.decomposed` | `parentQuestionId, questions[]` (원 질문 숨기고 하위 질문 추가) |
+| `cluster.updated` | `clusterId, rank` |
+| `cluster.top_changed` | `sessionId` → `GET .../clusters/top` 재조회 |
+| `session.ended` | `sessionId` |
+| `job.completed` (교수만) | `jobId, type, result` — 재설명 초안 완료. 보충자료 생성 완료는 `GET /jobs/{jobId}` 폴링 |
 | `supplement.distributed` | `supplementId, unitId, explanation, examples, checkQuestion` |
 """
 
@@ -75,11 +84,12 @@ def _envelope(data: Any) -> dict:
     return {"success": True, "data": data}
 
 
-def success(data: Any, status: int = 200, description: str = "성공") -> dict:
+def success(data: Any, status: int = 200, description: str = "성공", raw: bool = False) -> dict:
+    """실제 응답과 같은 변환(camelCase, 내부 필드 제거)을 거친 예시를 만든다."""
     return {
         status: {
             "description": description,
-            "content": {"application/json": {"example": _envelope(data)}},
+            "content": {"application/json": {"example": _envelope(data if raw else camelize(data))}},
         }
     }
 

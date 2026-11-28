@@ -43,7 +43,7 @@ async def test_get_concept_scores(client):
     assert resp.status_code == 200
     data = resp.json()["data"]
     assert len(data) == 1
-    assert data[0]["unit_id"] == "unit-001"
+    assert data[0]["unitId"] == "unit-001"
     assert data[0]["score"] == 70.0
 
 

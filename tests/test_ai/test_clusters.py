@@ -82,9 +82,9 @@ async def test_get_top_clusters(client):
     items = body["data"]["items"]
     assert len(items) == 1
     assert items[0]["rank"] == 1
-    assert items[0]["cluster_id"] == "cluster-001"
-    assert items[0]["confusion_score"] == 72.5
-    assert "updated_at" in body["data"]
+    assert items[0]["clusterId"] == "cluster-001"
+    assert items[0]["confusionScore"] == 72.5
+    assert "updatedAt" in body["data"]
 
 
 @pytest.mark.asyncio

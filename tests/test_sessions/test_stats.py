@@ -74,15 +74,15 @@ async def test_get_session_stats(client):
     body = resp.json()
     assert body["success"] is True
     d = body["data"]
-    assert d["participant_count"] == 10
-    assert d["question_count"] == 4
-    assert d["answered_count"] == 2
-    assert d["answer_rate"] == 0.5
-    assert d["upvote_count"] == 6
-    assert d["cluster_count"] == 2
-    assert d["ai_status"]["done"] == 2
-    assert d["ai_status"]["pending"] == 1
-    assert d["ai_status"]["failed"] == 1
+    assert d["participantCount"] == 10
+    assert d["questionCount"] == 4
+    assert d["answeredCount"] == 2
+    assert d["answerRate"] == 0.5
+    assert d["upvoteCount"] == 6
+    assert d["clusterCount"] == 2
+    assert d["aiStatus"]["done"] == 2
+    assert d["aiStatus"]["pending"] == 1
+    assert d["aiStatus"]["failed"] == 1
 
 
 @pytest.mark.asyncio
@@ -124,6 +124,6 @@ async def test_get_session_stats_empty(client):
 
     assert resp.status_code == 200
     d = resp.json()["data"]
-    assert d["question_count"] == 0
-    assert d["answer_rate"] == 0.0
-    assert d["cluster_count"] == 0
+    assert d["questionCount"] == 0
+    assert d["answerRate"] == 0.0
+    assert d["clusterCount"] == 0

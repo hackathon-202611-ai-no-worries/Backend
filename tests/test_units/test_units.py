@@ -73,7 +73,7 @@ async def test_list_units(client):
 
     with patch("app.api.v1.units.routes.get_db") as mock_get_db:
         db = mock_get_db.return_value
-        db.collection.return_value.where.return_value.order_by.return_value = mock_query
+        db.collection.return_value.where.return_value = mock_query
         resp = await client.get("/api/v1/units", headers=HEADERS)
 
     assert resp.status_code == 200
@@ -87,7 +87,7 @@ async def test_list_units_empty(client):
 
     with patch("app.api.v1.units.routes.get_db") as mock_get_db:
         db = mock_get_db.return_value
-        db.collection.return_value.where.return_value.order_by.return_value = mock_query
+        db.collection.return_value.where.return_value = mock_query
         resp = await client.get("/api/v1/units", headers=HEADERS)
 
     assert resp.status_code == 200

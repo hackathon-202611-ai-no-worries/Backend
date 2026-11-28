@@ -42,7 +42,7 @@ async def test_create_session(client):
     assert resp.status_code == 201
     body = resp.json()
     assert body["success"] is True
-    assert "join_code" in body["data"]
+    assert "joinCode" in body["data"]
 
 
 @pytest.mark.asyncio
@@ -127,7 +127,7 @@ async def test_join_session_success(client):
 
     assert resp.status_code == 200
     body = resp.json()
-    assert "anon_token" in body["data"]
+    assert "anonToken" in body["data"]
     assert "nickname" in body["data"]
 
 
@@ -154,7 +154,7 @@ async def test_list_sessions(client):
 
     with patch("app.api.v1.sessions.routes.get_db") as mock_get_db:
         db = mock_get_db.return_value
-        db.collection.return_value.where.return_value.order_by.return_value = mock_query
+        db.collection.return_value.where.return_value = mock_query
         resp = await client.get("/api/v1/sessions", headers=HEADERS)
 
     assert resp.status_code == 200
@@ -170,7 +170,7 @@ async def test_list_sessions_empty(client):
 
     with patch("app.api.v1.sessions.routes.get_db") as mock_get_db:
         db = mock_get_db.return_value
-        db.collection.return_value.where.return_value.order_by.return_value = mock_query
+        db.collection.return_value.where.return_value = mock_query
         resp = await client.get("/api/v1/sessions", headers=HEADERS)
 
     assert resp.status_code == 200

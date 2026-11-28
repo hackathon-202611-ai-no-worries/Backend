@@ -354,14 +354,14 @@ async def test_create_question_whitespace_only_422():
 
 
 @pytest.mark.asyncio
-async def test_create_question_no_token_403():
+async def test_create_question_no_token_401():
     """토큰 없음 → 403"""
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         resp = await client.post(
             f"/api/v1/questions/sessions/{SESSION_ID}/questions",
             json={"content": "테스트 질문"},
         )
-    assert resp.status_code == 403
+    assert resp.status_code == 401
 
 
 @pytest.mark.asyncio
@@ -541,7 +541,7 @@ async def test_list_questions_no_anon_id_exposed():
 
 
 @pytest.mark.asyncio
-async def test_list_questions_no_token_403():
+async def test_list_questions_no_token_401():
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         resp = await client.get(f"/api/v1/questions/sessions/{SESSION_ID}/questions")
-    assert resp.status_code == 403
+    assert resp.status_code == 401
