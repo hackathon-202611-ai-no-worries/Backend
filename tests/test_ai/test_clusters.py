@@ -195,6 +195,10 @@ async def test_cluster_updated_ws_event():
         mock_db.collection.return_value.where.return_value.stream = MagicMock(
             return_value=_async_iter([cluster_doc])
         )
+        sess_doc = MagicMock()
+        sess_doc.exists = True
+        sess_doc.to_dict.return_value = {"id": "sess-001", "unit_ids": []}
+        mock_db.collection.return_value.document.return_value.get = AsyncMock(return_value=sess_doc)
         mock_db.collection.return_value.document.return_value.update = AsyncMock()
         mock_db.collection.return_value.document.return_value.set = AsyncMock()
 
