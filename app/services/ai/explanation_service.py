@@ -1,9 +1,9 @@
 # Dev C 담당: 재설명 초안 생성 AI 호출 (FEAT-031)
 import json
-from openai import AsyncOpenAI
+import anthropic
 from app.core.config import settings
 
-_client = AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
+_client = anthropic.AsyncAnthropic(api_key=settings.ANTHROPIC_API_KEY)
 
 
 async def generate_explanation(
@@ -28,11 +28,14 @@ JSON으로 응답:
   "check_question": "이해 확인 질문"
 }}"""
 
-    response = await _client.chat.completions.create(
-        model=settings.OPENAI_MODEL,
+    response = await _client.messages.create(
+        model=settings.ANTHROPIC_MODEL,
+        max_tokens=2048,
+        thinking={"type": "adaptive"},
         messages=[{"role": "user", "content": prompt}],
-        response_format={"type": "json_object"},
-        temperature=0.7,
     )
 
-    return json.loads(response.choices[0].message.content)
+    text = next(b.text for b in response.content if b.type == "text")
+    start = text.find("{")
+    end = text.rfind("}") + 1
+    return json.loads(text[start:end])

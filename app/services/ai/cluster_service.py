@@ -2,12 +2,12 @@
 import json
 import uuid
 from datetime import datetime, timezone
-from openai import AsyncOpenAI
+import anthropic
 from app.core.config import settings
 from app.services.confusion_score import recalculate
 from app.ws.event_bus import publish
 
-_client = AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
+_client = anthropic.AsyncAnthropic(api_key=settings.ANTHROPIC_API_KEY)
 
 
 async def cluster_questions(session_id: str, questions: list[dict], db):
@@ -27,14 +27,16 @@ async def cluster_questions(session_id: str, questions: list[dict], db):
 
 JSON으로 응답: {{"assignments": [{{"question_id": "...", "cluster_id": "기존id 또는 NEW", "new_cluster_title": "새 클러스터 제목(NEW인 경우)", "new_cluster_summary": "요약(NEW인 경우)"}}]}}"""
 
-    response = await _client.chat.completions.create(
-        model=settings.OPENAI_MODEL,
+    response = await _client.messages.create(
+        model=settings.ANTHROPIC_MODEL,
+        max_tokens=2048,
         messages=[{"role": "user", "content": prompt}],
-        response_format={"type": "json_object"},
-        temperature=0,
     )
 
-    result = json.loads(response.choices[0].message.content)
+    text = next(b.text for b in response.content if b.type == "text")
+    start = text.find("{")
+    end = text.rfind("}") + 1
+    result = json.loads(text[start:end])
     assignments = result.get("assignments", [])
 
     now = datetime.now(timezone.utc)
