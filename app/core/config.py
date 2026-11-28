@@ -27,6 +27,7 @@ class Settings(BaseSettings):
 
     APP_ENV: str = "development"
     BASE_URL: str = "http://localhost:8000"
+    FRONTEND_URL: str = "http://localhost:3000"
     CORS_ORIGINS: List[str] = ["http://localhost:3000"]
 
     # AI 배치: 질문 3개 또는 3초

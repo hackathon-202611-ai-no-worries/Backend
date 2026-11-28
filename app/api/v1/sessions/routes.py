@@ -24,8 +24,7 @@ def _make_join_code(length: int = 6) -> str:
 
 
 def _join_url(join_code: str) -> str:
-    base = settings.CORS_ORIGINS[0] if settings.CORS_ORIGINS else "http://localhost:3000"
-    return f"{base}/j/{join_code}"
+    return f"{settings.FRONTEND_URL}/j/{join_code}"
 
 
 @router.get(
