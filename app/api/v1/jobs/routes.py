@@ -85,21 +85,27 @@ async def get_job(job_id: str, prof: dict = Depends(get_professor)):
 
 async def _run_explanation(job_id: str, cluster: dict, body: ExplanationRequest, db):
     from app.core.config import settings
+    from app.services.ai._common import describe, logger, with_retry
+
     await db.collection("jobs").document(job_id).update({"status": "PROCESSING"})
 
-    for attempt in range(settings.AI_MAX_RETRIES):
-        try:
-            result = await generate_explanation(cluster, body.style, body.target_level, body.max_length)
-            await db.collection("jobs").document(job_id).update({
-                "status": "COMPLETED",
-                "result": result,
-            })
-            await publish(cluster["session_id"], {
-                "event": "job.completed",
-                "data": {"job_id": job_id, "result": result},
-                "ts": datetime.now(timezone.utc).isoformat(),
-            })
-            return
-        except Exception:
-            if attempt == settings.AI_MAX_RETRIES - 1:
-                await db.collection("jobs").document(job_id).update({"status": "FAILED"})
+    try:
+        result = await with_retry(
+            lambda: generate_explanation(cluster, body.style, body.target_level, body.max_length),
+            label=f"explanation job={job_id}",
+            attempts=settings.AI_MAX_RETRIES,
+        )
+        await db.collection("jobs").document(job_id).update({
+            "status": "COMPLETED",
+            "result": result,
+        })
+    except Exception as e:
+        logger.error("재설명 초안 생성 실패 job=%s: %s", job_id, describe(e))
+        await db.collection("jobs").document(job_id).update({"status": "FAILED"})
+        return
+
+    await publish(cluster["session_id"], {
+        "event": "job.completed",
+        "data": {"job_id": job_id, "result": result},
+        "ts": datetime.now(timezone.utc).isoformat(),
+    })

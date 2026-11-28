@@ -45,6 +45,10 @@ API_DESCRIPTION = """
 | `question.created` | `questionId, content, aiStatus, upvoteCount, createdAt` |
 | `question.upvoted` | `questionId, upvoteCount` |
 | `question.answered` | `questionId, answerContent` |
+| `question.blocked` (작성자만) | `questionId, reason` |
+| `question.decomposed` | `parentQuestionId, questions[]` (원 질문 숨기고 하위 질문 추가) |
+| `cluster.updated` | `clusterId, rank` |
+| `cluster.top_changed` | `sessionId` → `GET .../clusters/top` 재조회 |
 | `session.ended` | `session_id` |
 | `job.completed` | `job_id, result` |
 | `supplement.distributed` | `supplementId, unitId, explanation, examples, checkQuestion` |

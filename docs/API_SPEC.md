@@ -401,6 +401,7 @@ WS 이벤트 `job.completed` 발행됨 (완료 시, 교수에게만).
 | `question.upvoted` | 전체 | `{ questionId, upvoteCount }` |
 | `question.answered` | 전체 | `{ questionId, answerContent }` |
 | `question.blocked` | 작성자만 | `{ questionId, reason }` |
+| `question.decomposed` | 전체 | `{ parentQuestionId, questions: [{ questionId, content, aiStatus, upvoteCount, createdAt }] }` — 복합 질문이 하위 질문으로 나뉨. 원 질문은 목록에서 숨기고 하위 질문을 추가 |
 | `supplement.distributed` | 전체 | `{ supplementId, unitId, explanation, examples, checkQuestion }` |
 | `cluster.updated` | 전체 | `{ clusterId, rank }` |
 | `cluster.top_changed` | 전체 | `{ sessionId }` |

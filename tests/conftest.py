@@ -12,6 +12,13 @@ os.environ.setdefault("ANTHROPIC_API_KEY", "sk-ant-test")
 from app.main import app
 
 
+@pytest.fixture(autouse=True)
+def _no_ai_retry_delay(monkeypatch):
+    """AI 재시도 백오프(1s, 2s…) 없이 테스트를 돌린다."""
+    from app.services.ai import _common
+    monkeypatch.setattr(_common, "RETRY_BASE_DELAY_SEC", 0)
+
+
 @pytest.fixture
 def mock_db():
     return MagicMock()

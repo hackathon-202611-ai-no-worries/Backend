@@ -94,12 +94,12 @@ async def test_filter_blocks_question():
         mock_publish.assert_called_once()
         event = mock_publish.call_args[0][1]
         assert event["event"] == "question.blocked"
-        assert event["data"]["question_id"] == "q-001"
+        assert event["data"]["questionId"] == "q-001"
 
 
 @pytest.mark.asyncio
-async def test_filter_ai_failure_sets_failed():
-    """필터 AI 3회 실패 시 ai_status: FAILED"""
+async def test_filter_ai_failure_still_clusters():
+    """필터 AI가 계속 실패해도 배치를 버리지 않고 차단 없이 클러스터링으로 진행"""
     q = QUESTIONS[0]
     q_doc = _make_q_doc(q)
     q_ref = AsyncMock()
@@ -110,12 +110,126 @@ async def test_filter_ai_failure_sets_failed():
     mock_db.collection.return_value.document.return_value = q_ref
 
     with patch("app.workers.ai_batch.get_db", return_value=mock_db), \
-         patch("app.services.ai.filter_service.filter_questions", new_callable=AsyncMock, side_effect=Exception("AI error")):
+         patch("app.services.ai.filter_service.filter_questions", new_callable=AsyncMock, side_effect=Exception("AI error")) as mock_filter, \
+         patch("app.services.ai.decompose_service.decompose_if_complex", new_callable=AsyncMock, return_value=[]), \
+         patch("app.services.ai.cluster_service.cluster_questions", new_callable=AsyncMock) as mock_cluster:
+
+        from app.workers.ai_batch import _process_batch
+        await _process_batch("sess-001", ["q-001"])
+
+        assert mock_filter.await_count == 3  # 일시 오류는 재시도
+        mock_cluster.assert_called_once()
+        assert [x["id"] for x in mock_cluster.call_args[0][1]] == ["q-001"]
+
+
+@pytest.mark.asyncio
+async def test_cluster_failure_sets_failed():
+    """클러스터 배정이 최종 실패하면 ai_status: FAILED"""
+    q_ref = AsyncMock()
+    q_ref.get = AsyncMock(return_value=_make_q_doc(QUESTIONS[0]))
+    q_ref.update = AsyncMock()
+    mock_db = MagicMock()
+    mock_db.collection.return_value.document.return_value = q_ref
+
+    with patch("app.workers.ai_batch.get_db", return_value=mock_db), \
+         patch("app.services.ai.filter_service.filter_questions", new_callable=AsyncMock, return_value={}), \
+         patch("app.services.ai.decompose_service.decompose_if_complex", new_callable=AsyncMock, return_value=[]), \
+         patch("app.services.ai.cluster_service.cluster_questions", new_callable=AsyncMock, side_effect=Exception("AI error")):
 
         from app.workers.ai_batch import _process_batch
         await _process_batch("sess-001", ["q-001"])
 
         q_ref.update.assert_called_with({"ai_status": "FAILED"})
+
+
+@pytest.mark.asyncio
+async def test_non_retryable_error_not_retried():
+    """인증 오류(401)처럼 재시도해도 소용없는 에러는 1번만 호출"""
+    import anthropic
+    import httpx
+    from app.services.ai._common import with_retry
+
+    resp = httpx.Response(401, request=httpx.Request("POST", "https://api.anthropic.com/v1/messages"))
+    err = anthropic.AuthenticationError("invalid x-api-key", response=resp, body=None)
+    fn = AsyncMock(side_effect=err)
+
+    with pytest.raises(anthropic.AuthenticationError):
+        await with_retry(fn, label="test", attempts=3)
+    assert fn.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_blocked_event_only_to_author():
+    """차단 알림은 작성자 연결에만 발송"""
+    q_ref = AsyncMock()
+    q_ref.get = AsyncMock(return_value=_make_q_doc(QUESTIONS[0]))
+    q_ref.update = AsyncMock()
+    mock_db = MagicMock()
+    mock_db.collection.return_value.document.return_value = q_ref
+
+    with patch("app.workers.ai_batch.get_db", return_value=mock_db), \
+         patch("app.services.ai.filter_service.filter_questions", new_callable=AsyncMock, return_value={"q-001": True}), \
+         patch("app.services.ai.cluster_service.cluster_questions", new_callable=AsyncMock), \
+         patch("app.ws.event_bus.publish", new_callable=AsyncMock) as mock_publish:
+
+        from app.workers.ai_batch import _process_batch
+        await _process_batch("sess-001", ["q-001"])
+
+        assert mock_publish.call_args.kwargs["only_to"] == "anon-001"
+
+
+@pytest.mark.asyncio
+async def test_decomposed_question_publishes_event():
+    """복합 질문이 쪼개지면 question.decomposed 이벤트로 하위 질문을 알림 (anon_id 미포함)"""
+    q_ref = AsyncMock()
+    q_ref.get = AsyncMock(return_value=_make_q_doc(QUESTIONS[0]))
+    mock_db = MagicMock()
+    mock_db.collection.return_value.document.return_value = q_ref
+    subs = [
+        {"id": "sub-1", "content": "하위1", "anon_id": "anon-001", "ai_status": "PENDING", "upvote_count": 0, "created_at": "t"},
+        {"id": "sub-2", "content": "하위2", "anon_id": "anon-001", "ai_status": "PENDING", "upvote_count": 0, "created_at": "t"},
+    ]
+
+    with patch("app.workers.ai_batch.get_db", return_value=mock_db), \
+         patch("app.services.ai.filter_service.filter_questions", new_callable=AsyncMock, return_value={}), \
+         patch("app.services.ai.decompose_service.decompose_if_complex", new_callable=AsyncMock, return_value=subs), \
+         patch("app.services.ai.cluster_service.cluster_questions", new_callable=AsyncMock) as mock_cluster, \
+         patch("app.ws.event_bus.publish", new_callable=AsyncMock) as mock_publish:
+
+        from app.workers.ai_batch import _process_batch
+        await _process_batch("sess-001", ["q-001"])
+
+        event = mock_publish.call_args[0][1]
+        assert event["event"] == "question.decomposed"
+        assert event["data"]["parentQuestionId"] == "q-001"
+        assert [s["questionId"] for s in event["data"]["questions"]] == ["sub-1", "sub-2"]
+        assert "anon" not in str(event)
+        assert [x["id"] for x in mock_cluster.call_args[0][1]] == ["sub-1", "sub-2"]
+
+
+@pytest.mark.asyncio
+async def test_same_session_batches_run_one_at_a_time():
+    """같은 세션의 배치는 동시에 돌지 않는다 (클러스터 중복 생성 방지)"""
+    from app.workers import ai_batch
+
+    running = 0
+    max_running = 0
+
+    async def slow_process(session_id, ids):
+        nonlocal running, max_running
+        running += 1
+        max_running = max(max_running, running)
+        await asyncio.sleep(0.05)
+        running -= 1
+
+    with patch("app.workers.ai_batch._process_batch", side_effect=slow_process):
+        ai_batch._queue.clear()
+        ai_batch._timers.clear()
+        for i in range(6):  # 배치 2개가 거의 동시에 생성됨
+            await ai_batch.enqueue_question("sess-lock", f"q-{i}")
+        await asyncio.sleep(0.2)
+
+    assert max_running == 1
 
 
 @pytest.mark.asyncio
@@ -137,6 +251,7 @@ async def test_visible_questions_go_to_clustering():
 
     with patch("app.workers.ai_batch.get_db", return_value=mock_db), \
          patch("app.services.ai.filter_service.filter_questions", new_callable=AsyncMock, return_value={"q-001": True, "q-002": False}), \
+         patch("app.services.ai.decompose_service.decompose_if_complex", new_callable=AsyncMock, return_value=[]), \
          patch("app.services.ai.cluster_service.cluster_questions", new_callable=AsyncMock) as mock_cluster, \
          patch("app.ws.event_bus.publish", new_callable=AsyncMock):
 

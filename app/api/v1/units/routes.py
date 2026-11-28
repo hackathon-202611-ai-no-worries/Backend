@@ -105,37 +105,44 @@ async def _run_supplement(job_id: str, unit_id: str, unit_data: dict, db):
     from app.services.ai.supplement_service import generate_supplement
     from app.ws.event_bus import publish
 
+    from app.services.ai._common import describe, logger, with_retry
+
     await db.collection("jobs").document(job_id).update({"status": "PROCESSING"})
 
-    for attempt in range(settings.AI_MAX_RETRIES):
-        try:
-            result = await generate_supplement(unit_data["title"], unit_data.get("description"))
-            now = datetime.now(timezone.utc)
-            supplement = {
-                "id": job_id,
-                "unit_id": unit_id,
-                "professor_id": unit_data["professor_id"],
-                "explanation": result.get("explanation", ""),
-                "examples": result.get("examples", []),
-                "check_question": result.get("check_question", ""),
-                "distributed": False,
-                "distributed_at": None,
-                "created_at": now.isoformat(),
-            }
-            await db.collection("supplements").document(job_id).set(supplement)
-            await db.collection("jobs").document(job_id).update({
-                "status": "COMPLETED",
-                "result": result,
-            })
-            await publish(unit_id, {
-                "event": "job.completed",
-                "data": {"job_id": job_id, "unit_id": unit_id},
-                "ts": now.isoformat(),
-            })
-            return
-        except Exception:
-            if attempt == settings.AI_MAX_RETRIES - 1:
-                await db.collection("jobs").document(job_id).update({"status": "FAILED"})
+    # AI 호출만 재시도하고, 저장은 성공한 결과로 한 번만 한다
+    try:
+        result = await with_retry(
+            lambda: generate_supplement(unit_data["title"], unit_data.get("description")),
+            label=f"supplement job={job_id}",
+            attempts=settings.AI_MAX_RETRIES,
+        )
+        now = datetime.now(timezone.utc)
+        supplement = {
+            "id": job_id,
+            "unit_id": unit_id,
+            "professor_id": unit_data["professor_id"],
+            "explanation": result.get("explanation", ""),
+            "examples": result.get("examples", []),
+            "check_question": result.get("check_question", ""),
+            "distributed": False,
+            "distributed_at": None,
+            "created_at": now.isoformat(),
+        }
+        await db.collection("supplements").document(job_id).set(supplement)
+        await db.collection("jobs").document(job_id).update({
+            "status": "COMPLETED",
+            "result": result,
+        })
+    except Exception as e:
+        logger.error("보충자료 생성 실패 job=%s: %s", job_id, describe(e))
+        await db.collection("jobs").document(job_id).update({"status": "FAILED"})
+        return
+
+    await publish(unit_id, {
+        "event": "job.completed",
+        "data": {"job_id": job_id, "unit_id": unit_id},
+        "ts": now.isoformat(),
+    })
 
 
 @router.delete(
