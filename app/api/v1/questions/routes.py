@@ -1,4 +1,5 @@
 # Dev B 담당: 질문 (FEAT-014, 017, 019)
+import logging
 import uuid
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends
@@ -13,6 +14,8 @@ from app.models.question import QuestionCreate, QuestionStatus, AiStatus
 from app.ws.event_bus import publish
 from app.workers.ai_batch import enqueue_question
 from app.services.profanity_filter import is_blocked
+
+logger = logging.getLogger("app.questions")
 
 router = APIRouter()
 
@@ -32,6 +35,17 @@ def _check_rate(anon_id: str) -> bool:
     times.append(now)
     _rate_cache[anon_id] = times
     return True
+
+
+async def _recalculate_cluster(session_id: str, cluster_id: str | None, db) -> None:
+    """질문 변화(공감·답변·상태 변경)를 클러스터 점수에 반영. 실패해도 요청 자체는 성공 처리."""
+    if not cluster_id:
+        return
+    from app.services.confusion_score import recalculate
+    try:
+        await recalculate(session_id, cluster_id, db)
+    except Exception:
+        logger.exception("클러스터 점수 재계산 실패 cluster=%s", cluster_id)
 
 
 def _to_response(q: dict) -> dict:
@@ -135,8 +149,13 @@ async def list_questions(
     session_id: str,
     user: dict = Depends(get_any_user),
 ):
-    db = get_db()
     is_prof = user.get("role") == "PROFESSOR"
+
+    # 학생은 입장한 회차의 질문만 조회 가능
+    if not is_prof and user.get("session_id") != session_id:
+        return err("FORBIDDEN", "해당 회차에 참여하지 않은 학생입니다.", 403)
+
+    db = get_db()
 
     # 교수는 자신이 소유한 회차만 조회 가능
     if is_prof:
@@ -207,10 +226,7 @@ async def upvote_question(
     })
 
     # 클러스터 점수 재계산 트리거 (Dev C 연동)
-    cluster_id = q_data.get("cluster_id")
-    if cluster_id:
-        from app.services.confusion_score import recalculate
-        await recalculate(session_id, cluster_id, db)
+    await _recalculate_cluster(session_id, q_data.get("cluster_id"), db)
 
     return ok({"questionId": question_id, "upvoteCount": new_count})
 
@@ -313,6 +329,9 @@ async def answer_question(
         "ts": now.isoformat(),
     })
 
+    # 답변 여부(unresolved)가 바뀌었으므로 해당 클러스터 점수 재계산
+    await _recalculate_cluster(session_id, q_doc.to_dict().get("cluster_id"), db)
+
     return ok({"questionId": question_id, "answerContent": body.answerContent, "status": QuestionStatus.ANSWERED})
 
 
@@ -348,4 +367,6 @@ async def update_question_status(
         return err("FORBIDDEN", "해당 회차의 질문이 아닙니다.", 403)
 
     await q_ref.update({"status": body.status})
+    # 숨김·답변 처리는 점수(unresolved)에 영향을 주므로 해당 클러스터 점수 재계산
+    await _recalculate_cluster(session_id, q_doc.to_dict().get("cluster_id"), db)
     return ok({"questionId": question_id, "status": body.status})

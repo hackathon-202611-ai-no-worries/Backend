@@ -545,3 +545,17 @@ async def test_list_questions_no_token_401():
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         resp = await client.get(f"/api/v1/questions/sessions/{SESSION_ID}/questions")
     assert resp.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_list_questions_student_other_session_403():
+    """학생: 다른 회차에 입장한 토큰으로 이 회차 질문 목록 조회 → 403"""
+    with patch("app.api.v1.questions.routes.get_db"):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.get(
+                f"/api/v1/sessions/{SESSION_ID}/questions",
+                headers={"Authorization": f"Bearer {OTHER_SESSION_TOKEN}"},
+            )
+
+    assert resp.status_code == 403
+    assert resp.json()["error"]["code"] == "FORBIDDEN"

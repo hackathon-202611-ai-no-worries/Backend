@@ -21,7 +21,7 @@ router = APIRouter()
             "question_count": 7, "unique_student_count": 6, "confusion_score": 82.5, "unit_id": "unit-uuid-1",
             "sample_questions": ["스택과 큐 차이가 뭐예요?", "pop은 어느 쪽에서 빠지나요?"],
         }],
-    })),
+    }), errors(403, 404)),
 )
 async def get_top_clusters(
     session_id: str,
@@ -29,6 +29,16 @@ async def get_top_clusters(
     user: dict = Depends(get_any_user),
 ):
     db = get_db()
+
+    # 교수는 본인 회차, 학생은 입장한 회차만 조회 가능
+    if user.get("role") == "PROFESSOR":
+        session_doc = await db.collection("sessions").document(session_id).get()
+        if not session_doc.exists:
+            return err("NOT_FOUND", "세션을 찾을 수 없습니다.", 404)
+        if session_doc.to_dict().get("professor_id") != user["sub"]:
+            return err("FORBIDDEN", "권한이 없습니다.", 403)
+    elif user.get("session_id") != session_id:
+        return err("FORBIDDEN", "해당 회차에 참여하지 않은 학생입니다.", 403)
 
     clusters = []
     async for doc in db.collection("clusters").where("session_id", "==", session_id).stream():

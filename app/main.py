@@ -17,7 +17,7 @@ from app.api.v1.professors import router as professors_router
 from app.ws.handler import router as ws_router
 
 app = FastAPI(
-    title="헷갈림 지도 API",
+    title="무엇이든 물어보시오 API",
     version="1.0.0",
     description=API_DESCRIPTION,
     openapi_tags=TAGS_METADATA,
