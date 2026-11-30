@@ -9,7 +9,7 @@ from typing import Any
 from app.core.casing import camelize
 
 API_DESCRIPTION = """
-헷갈림 지도 백엔드 API 문서입니다.
+무엇이든 물어보시오 백엔드 API 문서입니다.
 
 ## 인증
 우측 상단 **Authorize** 버튼에 토큰만 입력하세요 (`Bearer ` 접두어 불필요).
@@ -55,7 +55,6 @@ API_DESCRIPTION = """
 | `cluster.updated` | `clusterId, rank` |
 | `cluster.top_changed` | `sessionId` → `GET .../clusters/top` 재조회 |
 | `session.ended` | `sessionId` |
-| `job.completed` (교수만) | `jobId, type, result` — 재설명 초안 완료. 보충자료 생성 완료는 `GET /jobs/{jobId}` 폴링 |
 | `supplement.distributed` | `supplementId, unitId, explanation, examples, checkQuestion` |
 """
 

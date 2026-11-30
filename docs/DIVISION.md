@@ -1,136 +1,80 @@
-# 백엔드 3인 분담표
+# 백엔드 역할 분담
 
-## 1차 (구현 완료)
+백엔드 3명(윤준수, 이규빈, 한유수)이 영역을 나눠 개발했습니다. 아래는 **현재 코드 기준** 영역별 파일과 책임입니다.
 
-### Dev A — 인증 + 세션
+## 영역별 담당
 
-| 파일 | 내용 |
-|------|------|
-| `app/api/v1/auth/routes.py` | POST /auth/login (FEAT-002) |
-| `app/api/v1/sessions/routes.py` | POST /sessions, PATCH start/end, GET qr, POST join (FEAT-009,011,012,013) |
-| `app/core/security.py` | JWT 발급/검증, bcrypt, 익명 토큰 |
-| `app/core/firebase.py` | Firebase Admin SDK 초기화 |
-| `app/core/config.py` | 환경변수 |
-| `app/services/qr_service.py` | QR PNG 생성 |
-| `tests/test_auth/` | 로그인 테스트 |
-| `tests/test_sessions/` | 세션 CRUD 테스트 |
-
-**완료 기준**
-- [ ] 로그인 성공/실패 테스트 통과
-- [ ] 회차 생성 → start → end 플로우 테스트 통과
-- [ ] QR 반환 image/png 확인
-- [ ] 익명 토큰 발급 및 JWT 검증 통과
-
----
-
-### Dev B — 질문 + 공감 + WebSocket
+### Dev A — 인증 · 회차 · 리포트
 
 | 파일 | 내용 |
 |------|------|
-| `app/api/v1/questions/routes.py` | POST/GET questions, POST/DELETE upvote, PATCH status (FEAT-014,017,019) |
-| `app/ws/handler.py` | WS 엔드포인트 (FEAT-049) |
-| `app/ws/event_bus.py` | 메모리 내 pub/sub |
-| `tests/test_questions/` | 질문 테스트 |
+| `app/api/v1/auth/routes.py` | 교수 로그인 |
+| `app/api/v1/sessions/routes.py` | 회차 목록·상세·생성, 시작·종료, QR, 학생 익명 입장, 통계, 타임라인, 리포트(+PDF), 이전 회차 취약 개념 |
+| `app/api/v1/units/routes.py` | 단원 생성·조회·삭제, 보충자료 생성 요청 |
+| `app/api/v1/professors/routes.py` | 교수별 단원 이해도 조회 |
+| `app/services/report_service.py` | 회차 종료 리포트 생성 |
+| `app/services/concept_score_service.py` | 회차 종료 시 단원별 이해도 누적 |
+| `app/services/qr_service.py` | 입장 QR PNG |
+| `app/core/` | 설정, Firestore, JWT·bcrypt, 인증 의존성, 응답 헬퍼, camelCase 변환, Swagger 문서 |
+| `scripts/seed_mock.py` | 데모 데이터 |
 
-**완료 기준**
-- [ ] 질문 작성 → `question.created` WS 수신 확인
-- [ ] 레이트 리밋 429 반환 확인
-- [ ] 공감 중복 409 반환 확인
-- [ ] 비활성 세션 409 SESSION_NOT_ACTIVE 반환 확인
-- [ ] WS ping/pong 동작 확인
-
----
-
-### Dev C — AI 파이프라인
+### Dev B — 질문 · 공감 · 실시간 · 보충자료 배포
 
 | 파일 | 내용 |
 |------|------|
-| `app/workers/ai_batch.py` | 배치 큐 (3개 or 3초) (FEAT-023) |
-| `app/services/ai/filter_service.py` | Claude 필터 호출 (FEAT-020) |
-| `app/services/ai/cluster_service.py` | 클러스터 배정 + 순위 (FEAT-022) |
-| `app/services/ai/explanation_service.py` | 재설명 초안 생성 (FEAT-031) |
-| `app/services/confusion_score.py` | confusionScore 산식 (POL-001) |
-| `app/api/v1/clusters/routes.py` | GET top, GET detail (FEAT-025,026) |
-| `app/api/v1/jobs/routes.py` | POST explanation, GET job (FEAT-031) |
-| `tests/test_ai/` | AI 서비스 테스트 |
+| `app/api/v1/questions/routes.py` | 질문 작성·목록, 공감·취소, 답변, 상태 변경, 레이트 리밋 |
+| `app/services/profanity_filter.py` | 욕설·도배 키워드 사전 필터 |
+| `app/ws/handler.py` | WebSocket 엔드포인트, 토큰·회차 권한 검증, ping/pong |
+| `app/ws/event_bus.py` | 회차별 연결 관리, 이벤트 발행 (전체 / 특정 학생 / 교수만) |
+| `app/api/v1/supplements/routes.py` | 보충자료 조회, 학생 배포 (`supplement.distributed`) |
 
-**완료 기준**
-- [ ] 질문 3개 도달 시 배치 처리 트리거 확인
-- [ ] 3초 타임아웃 배치 처리 트리거 확인
-- [ ] 필터 차단 시 `question.blocked` WS 발행, 상태 HIDDEN 확인
-- [ ] 클러스터 배정 후 `cluster.updated` + Top 3 갱신 확인
-- [ ] AI 3회 실패 시 `ai_status: FAILED` 확인
-- [ ] 재설명 초안 `job.completed` WS 발행 확인
+### Dev C — AI 파이프라인 · 점수 · 재설명
+
+| 파일 | 내용 |
+|------|------|
+| `app/workers/ai_batch.py` | 회차별 질문 배치 큐 (3개 또는 3초), 회차당 동시 처리 1개 |
+| `app/services/ai/_common.py` | Claude 클라이언트 생성, JSON 추출, 재시도 |
+| `app/services/ai/cluster_service.py` | AI 1회 호출로 필터 + 복합 질문 분해 + 클러스터 배정 + 단원 매핑, 순위 갱신 |
+| `app/services/ai/explanation_service.py` | 재설명 초안 생성 |
+| `app/services/ai/supplement_service.py` | 단원 보충자료 생성 |
+| `app/services/confusion_score.py` | 헷갈림 점수 계산·재계산 |
+| `app/services/pdf_service.py` | 재설명 초안·리포트 PDF |
+| `app/api/v1/clusters/routes.py` | 헷갈림 Top N, 클러스터 상세 |
+| `app/api/v1/jobs/routes.py` | 재설명 초안 생성, 작업 조회, PDF 다운로드 |
 
 ---
 
 ## 공유 경계
 
-- `app/core/deps.py` — 공통 인증 의존성 (셋 다 사용)
-- `app/core/responses.py` — 공통 응답 헬퍼
-- `app/ws/event_bus.py` — Dev B 소유, Dev A/C가 `publish()` 호출
+| 모듈 | 규칙 |
+|------|------|
+| `app/core/deps.py` | 인증 의존성 `get_professor`, `get_student`, `get_any_user`. 모든 라우터가 사용 |
+| `app/core/responses.py` | `ok`, `created`, `accepted`, `err`로 응답 형식 통일 |
+| `app/ws/event_bus.py` | 다른 영역은 `publish()`만 호출하고 WebSocket 객체를 직접 다루지 않음 |
+| `app/workers/ai_batch.py` | 질문 라우터는 `enqueue_question()`만 호출 |
+| `app/services/confusion_score.py` | 점수 재계산은 이 모듈 함수로만 함 — 공감은 `recalculate()`, AI 배치는 `recalculate_session()` |
+| `docs/API_SPEC.md` | 응답 필드·이벤트를 바꿀 때 먼저 수정하고 팀에 공유 |
 
 ---
 
-## 2차 (추가 기능)
+## 협업 방식
 
-기능 설명은 `README.md`의 "기능 현황 > 추가 예정", DB 변경은 `docs/DB_STRUCTURE.md`의 "2차 추가" 항목을 참고합니다.
+- 브랜치: `main`(배포, 보호됨 — PR + 리뷰 승인 필요) ← `develop`(통합) ← `feature/*`, `fix/*`
+- 커밋 메시지: `feat(questions): ...`, `fix(ai): ...`, `perf(...)`, `refactor(...)`, `docs(...)`, `chore(...)`
+- 테스트: `pytest` (Firestore·Claude는 Mock, 외부 연결 없이 실행)
 
-### Dev A — 회차 조회 · 단원/개념 · 대시보드 · 리포트
+## 개발 단계
 
-| 기능 | 파일 | 내용 |
+| 단계 | 내용 | 상태 |
 |------|------|------|
-| F-01 | `app/api/v1/sessions/routes.py` | `GET /sessions` (내 회차 목록), `GET /sessions/{id}` (상세) |
-| F-01 | `app/api/v1/sessions/routes.py` | start/end 시 `sessions.started_at`, `ended_at` 기록 |
-| F-04 | `app/api/v1/units/` (신규) | `POST/GET /units`, `POST/GET /units/{id}/concepts` |
-| F-07 | `app/api/v1/dashboard/` (신규) | `GET /sessions/{id}/dashboard`: 숫자 카드, 묶음별 점수·reach, AI 처리 상태 집계 (타임라인은 Dev B 함수 호출) |
-| F-08 | `app/services/report_service.py` (신규) | 수업 종료 시 `reports/{session_id}` 생성, `GET /sessions/{id}/report` |
-| F-11 | `app/api/v1/sessions/routes.py` | `GET /sessions/{id}/recommendations`: 지난 회차 부족 개념 (F-06 결과 조회) |
+| 1차 | 로그인, 회차·QR·익명 입장, 질문·공감, WebSocket, AI 필터·클러스터링, Top 3, 재설명 초안 | 완료 |
+| 2차 | 회차 목록·상세, 답변, 복합 질문 분해, 단원 등록·매핑, 단원별 이해도, 통계·타임라인, 종료 리포트, 보충자료 생성·배포, 이전 회차 취약 개념 | 완료 |
+| 개선 | AI 호출 1회 통합, 키워드 사전 필터, 점수 일괄 재계산, LiteLLM 프록시 지원, PDF 다운로드, 재설명 동기화 | 완료 |
 
-**완료 기준**
-- [ ] 다른 교수의 회차·단원은 목록에 나오지 않음 (403/필터 테스트)
-- [ ] 종료된 회차 대시보드는 `reports` 캐시에서 응답
-- [ ] `started_at`이 없는 기존 회차도 대시보드 오류 없이 응답
+### 구현하지 않은 것
 
-### Dev B — 답변 · 타임라인 · 보충자료 배포
+초기 계획에 있었지만 현재 코드에는 없습니다.
 
-| 기능 | 파일 | 내용 |
-|------|------|------|
-| F-02 | `app/api/v1/questions/routes.py` | `POST /sessions/{id}/questions/{qid}/answer`: `answer`, `answered_at` 저장, 상태 ANSWERED, 점수 재계산 |
-| F-02 | `app/ws/` | `question.answered` 이벤트 (전체 발송) |
-| F-07 | `app/api/v1/questions/routes.py` | 공감 시 `upvotes.session_id`, `created_at` 저장 |
-| F-07 | `app/services/timeline_service.py` (신규) | 분 단위 질문·공감 집계 함수 + `GET /sessions/{id}/timeline` |
-| F-10 | `app/api/v1/supplements/` (신규) | `PATCH /supplements/{id}/publish` (교수), `GET /sessions/{id}/supplements` (학생) |
-| F-10 | `app/ws/` | `supplement.published` 이벤트 (학생 발송) |
-
-**완료 기준**
-- [ ] 답변 작성 후 `question.answered` 수신, 해당 묶음 점수 하락 확인
-- [ ] 질문 목록 응답에 `anon_id` 등 내부 필드가 나가지 않음
-- [ ] 공개되지 않은(DRAFT) 보충자료는 학생에게 보이지 않음
-
-### Dev C — AI 세분화 · 개념 매핑 · 이해도 · 보충자료 생성
-
-| 기능 | 파일 | 내용 |
-|------|------|------|
-| F-03 | `app/services/ai/cluster_service.py` | 복합 질문을 하위 질문으로 분리, `parent_question_id` 저장 |
-| F-05 | `app/services/ai/cluster_service.py` | 프롬프트에 회차 단원의 개념 목록 포함, 묶음에 `concept_id` 배정 |
-| F-06 | `app/services/concept_score.py` (신규) | `concept_stats/{concept_id}_{session_id}` 계산·갱신 |
-| F-09 | `app/services/ai/supplement_service.py` (신규) | `POST /concepts/{id}/supplement` → job `SUPPLEMENT_DRAFT`, 완료 시 `supplements` 문서 생성 (DRAFT) |
-
-**완료 기준**
-- [ ] 개념 목록이 없는 회차에서도 기존 묶기가 그대로 동작 (`concept_id: null`)
-- [ ] 시연용 질문 20~30개로 세분화·개념 배정 결과 수동 검수
-- [ ] AI 실패 시 기존과 같이 3회 재시도 후 FAILED
-
-### 2차 진행 순서와 의존
-
-| 단계 | A | B | C |
-|------|---|---|---|
-| 1 | F-01, F-04 | F-02, upvotes 필드 | F-03 |
-| 2 | F-07, F-08 | F-07 타임라인 | F-05 (F-04 필요) |
-| 3 | F-11 (F-06 필요) | F-10 (F-09 필요) | F-06, F-09 |
-
-**파일 겹침 주의**
-- `sessions/routes.py`: Dev A만 수정
-- `questions/routes.py`: Dev B만 수정
-- `cluster_service.py`, `confusion_score.py`: Dev C만 수정 (F-02 점수 재계산은 기존 `recalculate()` 호출만)
+- 단원 하위의 **개념(concept)** 단위 관리와 회차별 개념 통계 — 현재는 단원(unit) 단위로 매핑·집계
+- 별도 대시보드 API — 통계(`/stats`)와 타임라인(`/timeline`)으로 나눠 제공
+- 서버 여러 대 간 이벤트 공유 (Redis 등) — 이벤트 버스가 메모리 기반이라 단일 인스턴스 기준

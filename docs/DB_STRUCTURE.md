@@ -1,5 +1,8 @@
 # Firestore DB 구조
 
+현재 코드가 실제로 읽고 쓰는 컬렉션과 필드만 정리합니다.
+필드명은 Firestore에 저장되는 그대로 **snake_case**이며, API 응답에서는 camelCase로 바뀝니다.
+
 ## 컬렉션 개요
 
 ```
@@ -11,15 +14,17 @@ upvotes/{question_id}_{anon_id}
 clusters/{cluster_id}
 jobs/{job_id}
 units/{unit_id}
-supplements/{supplement_id}
+supplements/{job_id}
 reports/{session_id}
 concept_scores/{professor_id}_{unit_id}
-concepts/{concept_id}                    # 2차 추가
-concept_stats/{concept_id}_{session_id}  # 2차 추가
 ```
 
-> **2차 추가**로 표시한 필드·컬렉션은 아직 코드에 없습니다. 기능 ID(F-xx)는 `README.md`의 "추가 예정" 표를 따릅니다.
-> Firestore는 스키마가 없어 마이그레이션은 필요 없지만, 기존 문서에는 새 필드가 없으므로 읽을 때 `.get("필드", 기본값)`으로 읽어야 합니다.
+공통 규칙
+
+- 시각은 모두 ISO 8601 UTC 문자열입니다.
+- Firestore는 스키마가 없으므로, 나중에 추가된 필드는 기존 문서에 없을 수 있습니다. 읽을 때 `.get("필드", 기본값)`으로 읽습니다.
+- 학생 이름, 학번, IP는 **어디에도 저장하지 않습니다.** 학생은 `anon_id`로만 구분하며, 이 값은 API 응답·WebSocket 이벤트·로그·AI 입력에 포함하지 않습니다.
+- `scripts/seed_mock.py`로 넣은 데모 문서는 ID가 `mock-`으로 시작하고 `is_mock: true` 필드를 가집니다.
 
 ---
 
@@ -27,13 +32,13 @@ concept_stats/{concept_id}_{session_id}  # 2차 추가
 
 | 필드 | 타입 | 설명 |
 |------|------|------|
-| id | string (UUID) | 교수 식별자 |
+| id | string | 교수 식별자 (JWT `sub`) |
 | email | string | 로그인 이메일 |
 | password_hash | string | bcrypt 해시 |
 | name | string | 이름 |
-| created_at | string (ISO 8601 UTC) | 생성 시각 |
+| created_at | string | 생성 시각 |
 
-> 시연용 계정은 사전 수동 등록. `password_hash`는 bcrypt.
+> 회원가입 API는 없습니다. 교수 계정은 직접 등록하거나 시드 스크립트로 만듭니다.
 
 ---
 
@@ -44,25 +49,23 @@ concept_stats/{concept_id}_{session_id}  # 2차 추가
 | id | string (UUID) | 회차 식별자 |
 | professor_id | string | 소유 교수 id |
 | title | string | 회차 제목 |
-| unit_ids | array\<string\> | 대상 단원 ID 목록 (`units/{unit_id}` 참조) |
-| scheduled_at | string (ISO 8601 UTC) | 예정 시각 |
-| status | string | READY \| ACTIVE \| ENDED |
-| join_code | string | 6자리 입장 코드 (예: K7Q2MX) |
-| join_url | string | 입장 URL |
-| participant_count | number | 참여 인원 수 |
-| created_at | string (ISO 8601 UTC) | 생성 시각 |
-| started_at | string \| null | **2차 추가** (F-01) 질문 받기 시작 시각. 타임라인 기준점 |
-| ended_at | string \| null | **2차 추가** (F-01) 수업 종료 시각 |
+| unit_ids | array\<string\> | 이 회차에서 다루는 단원 id 목록. AI가 클러스터를 단원에 매핑할 때 사용 |
+| scheduled_at | string | 예정 시각 |
+| status | string | `READY` → `ACTIVE` → `ENDED` |
+| join_code | string | 6자리 입장 코드 (예: `K7Q2MX`) |
+| join_url | string | 학생 입장 URL (`FRONTEND_URL` 기준). QR에 담기는 값 |
+| participant_count | number | 입장한 학생 수 |
+| created_at | string | 생성 시각 |
+| started_at | string | 시작 시각 (`PATCH /start`) |
+| ended_at | string | 종료 시각 (`PATCH /end`) |
 
 ### sessions/{session_id}/participants/{anon_id}
 
 | 필드 | 타입 | 설명 |
 |------|------|------|
 | anon_id | string (UUID) | 익명 식별자 (내부용) |
-| nickname | string | 화면 표시용 닉네임 |
-| joined_at | string (ISO 8601 UTC) | 입장 시각 |
-
-> **절대 저장 안 함**: 이름, 학번, IP
+| nickname | string | 화면 표시용 닉네임 (예: 익명의 펭귄 42) |
+| joined_at | string | 입장 시각 |
 
 ---
 
@@ -72,18 +75,22 @@ concept_stats/{concept_id}_{session_id}  # 2차 추가
 |------|------|------|
 | id | string (UUID) | 질문 식별자 |
 | session_id | string | 소속 회차 id |
-| anon_id | string | 작성자 (내부용, API 응답 제외) |
+| anon_id | string | 작성자 (내부용, 응답에서 제외) |
 | content | string | 질문 내용 |
-| parent_question_id | string \| null | 복합 질문 세분화 시 원 질문 id (F-03) |
 | cluster_id | string \| null | 배정된 클러스터 id |
-| status | string | OPEN \| ANSWERED \| HIDDEN |
-| ai_status | string | PENDING \| DONE \| FAILED |
+| status | string | `OPEN` \| `ANSWERED` \| `HIDDEN` |
+| ai_status | string | `PENDING` \| `DONE` \| `FAILED` |
 | upvote_count | number | 공감 수 |
-| answer_content | string \| null | 교수 답변 내용 (F-02, 없으면 null) |
-| created_at | string (ISO 8601 UTC) | 작성 시각 |
-| answered_at | string \| null | **2차 추가** (F-02) 답변 시각 |
+| answer_content | string \| null | 교수 답변 내용 |
+| created_at | string | 작성 시각 |
+| parent_question_id | string | 복합 질문을 나눈 하위 질문에만 있음. 원 질문 id |
 
-> 질문 목록 API는 `anon_id`만 빼고 문서를 그대로 응답합니다. 내부용 필드를 추가하면 응답에서도 함께 제외해야 합니다.
+상태 변화
+
+- 키워드 사전 필터나 AI가 부적절하다고 판단하면 `status = HIDDEN`, `ai_status = DONE`
+- AI가 복합 질문으로 판단하면 하위 질문을 새 문서로 만들고(`parent_question_id` 설정), 원 질문은 `HIDDEN`
+- 교수가 답변하면 `answer_content` 저장 + `status = ANSWERED`
+- AI 분석이 최종 실패하면 `ai_status = FAILED` (질문 자체는 보임)
 
 ---
 
@@ -91,12 +98,10 @@ concept_stats/{concept_id}_{session_id}  # 2차 추가
 
 | 필드 | 타입 | 설명 |
 |------|------|------|
-| question_id | string | 공감된 질문 id |
-| anon_id | string | 공감한 익명 사용자 (내부용) |
-| session_id | string | **2차 추가** (F-07) 소속 회차 id. 타임라인 집계용 |
-| created_at | string (ISO 8601 UTC) | **2차 추가** (F-07) 공감 시각 |
+| question_id | string | 공감한 질문 id |
+| anon_id | string | 공감한 학생 (내부용) |
 
-> 문서 ID = `{question_id}_{anon_id}` → 중복 공감 방지
+> 문서 ID를 `{question_id}_{anon_id}`로 고정해 같은 학생의 중복 공감을 막습니다. 공감 수는 `questions.upvote_count`에 따로 누적합니다.
 
 ---
 
@@ -106,24 +111,26 @@ concept_stats/{concept_id}_{session_id}  # 2차 추가
 |------|------|------|
 | id | string (UUID) | 클러스터 식별자 |
 | session_id | string | 소속 회차 id |
-| title | string | AI 생성 주제 제목 |
-| summary | string | AI 생성 요약 |
+| title | string | AI가 붙인 개념 이름 (15자 이내) |
+| summary | string | 학생들이 무엇을 헷갈려하는지 한 문장 |
 | question_count | number | 소속 질문 수 |
 | unique_student_count | number | 질문자 + 공감자 고유 인원 |
-| confusion_score | number | 0~100 헷갈림 점수 (POL-001) |
-| rank | number | 현재 순위 |
-| unit_id | string \| null | 배정된 단원 id (F-05) |
-| status | string | ACTIVE |
-| updated_at | string (ISO 8601 UTC) | 마지막 갱신 시각 |
-| concept_id | string \| null | **2차 추가** (F-05) AI가 배정한 개념 id. 개념 목록이 없으면 null |
+| confusion_score | number | 0~100 헷갈림 점수 |
+| rank | number | 회차 내 순위 (1부터, 생성 직후 0) |
+| unit_id | string \| null | AI가 매핑한 단원 id |
+| status | string | `ACTIVE` |
+| updated_at | string | 마지막 갱신 시각 |
 
-### confusionScore 산식 (POL-001)
+### 헷갈림 점수 (confusion_score)
+
 ```
-reach     = (질문자 + 공감자 고유 인원) / 세션 참여 인원
-volume    = 클러스터 질문 수 / 세션 내 최대 클러스터 질문 수
-unresolved = 미답변 질문 수 / 클러스터 질문 수
-score = 100 × (0.5·reach + 0.3·volume + 0.2·unresolved)
+reach      = (질문자 + 공감자 고유 인원) / 회차 참여 인원      (최대 1)
+volume     = 이 클러스터 질문 수 / 회차 내 최대 클러스터 질문 수
+unresolved = 1 - (답변 완료 수 / 숨김 제외 질문 수)
+score      = 100 × (0.5·reach + 0.3·volume + 0.2·unresolved)
 ```
+
+구현: `app/services/confusion_score.py`의 `compute_score()`
 
 ---
 
@@ -132,80 +139,76 @@ score = 100 × (0.5·reach + 0.3·volume + 0.2·unresolved)
 | 필드 | 타입 | 설명 |
 |------|------|------|
 | id | string (UUID) | 작업 식별자 |
-| type | string | EXPLANATION_DRAFT \| SUPPLEMENT |
-| cluster_id | string \| null | 대상 클러스터 id (SUPPLEMENT는 null) |
-| session_id | string | 대상 세션 id |
+| type | string | `EXPLANATION_DRAFT` \| `SUPPLEMENT` |
 | professor_id | string | 요청 교수 id |
-| status | string | PENDING \| PROCESSING \| COMPLETED \| FAILED |
-| result | object \| null | 완료 시 초안 내용 |
-| created_at | string (ISO 8601 UTC) | 생성 시각 |
-| concept_id | string \| null | **2차 추가** (F-09) 보충자료 대상 개념 id |
-| completed_at | string \| null | **2차 추가** 완료 시각. 재설명 전후 비교 기준 |
+| status | string | `PENDING` \| `PROCESSING` \| `COMPLETED` \| `FAILED` |
+| result | object \| null | 완료 시 AI 생성 결과 |
+| created_at | string | 생성 시각 |
+| cluster_id | string | `EXPLANATION_DRAFT`만. 대상 클러스터 id |
+| session_id | string | `EXPLANATION_DRAFT`만. 대상 회차 id |
+| unit_id | string | `SUPPLEMENT`만. 대상 단원 id |
 
-### result 구조 (COMPLETED 시)
-```json
-{
-  "headline": "한 줄 핵심 요약",
-  "explanation": "재설명 본문",
-  "example": "구체적 예시",
-  "check_question": "이해 확인 질문"
-}
-```
+### 작업 종류별 흐름
+
+| type | 생성 | result |
+|------|------|------|
+| `EXPLANATION_DRAFT` | `POST /clusters/{id}/explanation`에서 **동기**로 생성하고 바로 `COMPLETED`로 저장 | `headline`, `explanation`, `example`, `checkQuestion` |
+| `SUPPLEMENT` | `POST /units/{id}/supplement`가 `PENDING`으로 저장 후 백그라운드에서 `PROCESSING` → `COMPLETED`/`FAILED` | `explanation`, `examples`, `check_question` |
 
 ---
 
 ## units/{unit_id}
-
-> F-04: 단원·개념 등록
 
 | 필드 | 타입 | 설명 |
 |------|------|------|
 | id | string (UUID) | 단원 식별자 |
 | professor_id | string | 소유 교수 id |
 | title | string | 단원 제목 |
-| description | string \| null | 단원 설명 |
-| created_at | string (ISO 8601 UTC) | 생성 시각 |
+| description | string \| null | 단원 설명 (보충자료 생성 프롬프트에 사용) |
+| created_at | string | 생성 시각 |
 
 ---
 
-## supplements/{supplement_id}
+## supplements/{job_id}
 
-> F-09: AI 보충자료 생성
+보충자료 문서 ID는 생성 작업의 `job_id`와 같습니다.
 
 | 필드 | 타입 | 설명 |
 |------|------|------|
-| id | string (UUID) | 보충자료 식별자 |
+| id | string | 보충자료 식별자 (= job_id) |
 | unit_id | string | 대상 단원 id |
-| professor_id | string | 요청 교수 id |
+| professor_id | string | 소유 교수 id |
 | explanation | string | 보충 설명 |
-| examples | array\<string\> | 예시 2개 |
+| examples | array\<string\> | 예시 목록 |
 | check_question | string | 확인 문제 |
-| distributed | boolean | 학생 배포 여부 (F-10) |
+| distributed | boolean | 학생 배포 여부 |
 | distributed_at | string \| null | 배포 시각 |
-| created_at | string (ISO 8601 UTC) | 생성 시각 |
+| created_at | string | 생성 시각 |
+
+> 배포는 Firestore 트랜잭션으로 처리해 같은 보충자료가 두 번 배포되지 않게 합니다.
 
 ---
 
 ## reports/{session_id}
 
-> F-08: 회차 종료 리포트
+회차 종료(`PATCH /sessions/{id}/end`) 시 생성됩니다.
 
 | 필드 | 타입 | 설명 |
 |------|------|------|
 | session_id | string | 대상 회차 id |
 | title | string | 회차 제목 |
-| ended_at | string (ISO 8601 UTC) | 종료 시각 |
+| ended_at | string | 종료 시각 |
 | participant_count | number | 최종 참여 인원 |
 | question_count | number | 총 질문 수 |
 | ai_failed_count | number | AI 처리 실패 질문 수 |
-| top_clusters | array\<object\> | 종료 시점 Top3 클러스터 스냅샷 |
-| created_at | string (ISO 8601 UTC) | 생성 시각 |
+| top_clusters | array\<object\> | 종료 시점 Top 3 (`cluster_id`, `title`, `confusion_score`, `question_count`) |
+| created_at | string | 생성 시각 |
 
 ---
 
 ## concept_scores/{professor_id}_{unit_id}
 
-> F-06: 단원별 이해도 점수 (회차 간 누적)
+회차 종료 시 단원별로 누적됩니다. 단원이 매핑된 클러스터만 집계합니다.
 
 | 필드 | 타입 | 설명 |
 |------|------|------|
@@ -213,55 +216,25 @@ score = 100 × (0.5·reach + 0.3·volume + 0.2·unresolved)
 | unit_id | string | 단원 id |
 | question_count | number | 누적 질문 수 |
 | unique_student_count | number | 누적 고유 학생 수 |
-| unresolved_ratio | number | 미답변 비율 |
-| score | number | 0~100 이해도 점수 |
-| updated_at | string (ISO 8601 UTC) | 마지막 갱신 시각 |
+| unresolved_ratio | number | 가장 최근 회차의 미답변 비율 |
+| score | number | 0~100 이해도 점수. `100 × (1 - unresolved_ratio)`, 낮을수록 보충 필요 |
+| updated_at | string | 마지막 갱신 시각 |
+
+구현: `app/services/concept_score_service.py`
 
 ---
 
-## concepts/{concept_id} — 2차 추가 (F-04)
+## 쿼리와 색인
 
-| 필드 | 타입 | 설명 |
-|------|------|------|
-| id | string (UUID) | 개념 식별자 |
-| unit_id | string | 소속 단원 id |
-| professor_id | string | 소유 교수 id |
-| name | string | 개념명 (예: 기저 조건) |
-| description | string | 개념 설명. AI 매핑 프롬프트에 사용 |
-| created_at | string (ISO 8601 UTC) | 생성 시각 |
+코드는 등호(`==`)와 `in` 조건만 사용하고, 정렬(`order_by`)은 복합 색인이 필요하지 않도록 메모리에서 합니다.
 
----
+| 컬렉션 | 조건 |
+|--------|------|
+| sessions | `join_code ==`, `professor_id ==` |
+| questions | `session_id ==` (+ `status in`), `cluster_id ==` (+ `status ==` / `status in`) |
+| clusters | `session_id ==` |
+| upvotes | `question_id in` (30개씩 나눠 조회) |
+| units | `professor_id ==` |
+| concept_scores | `professor_id ==` |
 
-## concept_stats/{concept_id}_{session_id} — 2차 추가 (F-06)
-
-회차별 개념 이해도. 문서 ID 조합으로 회차당 개념 하나만 존재.
-
-| 필드 | 타입 | 설명 |
-|------|------|------|
-| concept_id | string | 개념 id |
-| session_id | string | 회차 id |
-| unit_id | string | 단원 id |
-| question_count | number | 해당 개념 질문 수 |
-| unique_student_count | number | 질문자 + 공감자 고유 인원 |
-| unresolved_count | number | 미답변 질문 수 |
-| understanding_score | number | 0~100 이해도 (낮을수록 보충 필요) |
-| updated_at | string (ISO 8601 UTC) | 마지막 갱신 시각 |
-
----
-
-## Firestore 색인 필요 항목
-
-| 컬렉션 | 필드 조합 |
-|--------|----------|
-| sessions | join_code (단일) |
-| questions | session_id + status |
-| questions | cluster_id |
-| clusters | session_id + confusion_score (내림차순) |
-| upvotes | question_id |
-| units | professor_id + created_at (내림차순) |
-| concept_scores | professor_id |
-| sessions | professor_id + created_at (내림차순) — **2차 추가** (F-01) |
-| questions | session_id + created_at — **2차 추가** (F-07) |
-| upvotes | session_id + created_at — **2차 추가** (F-07) |
-| concepts | unit_id — **2차 추가** (F-04) |
-| concept_stats | concept_id + session_id — **2차 추가** (F-06) |
+> 새 쿼리에 `order_by`나 범위 조건(`<`, `>`)을 추가하면 Firestore 복합 색인이 필요할 수 있습니다. 쿼리 실행 시 에러 메시지에 색인 생성 링크가 나옵니다.

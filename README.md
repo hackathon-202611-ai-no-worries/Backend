@@ -172,7 +172,7 @@ app/
 │   ├── units/                 # 단원 관리, 보충자료 AI 생성 요청
 │   ├── supplements/           # 보충자료 조회·학생 배포
 │   └── professors/            # 교수별 개념 이해도
-├── models/                    # 상태값 상수 (세션·질문·클러스터·작업)
+├── models/                    # 상태값 Enum과 요청·응답 Pydantic 모델
 ├── services/
 │   ├── ai/
 │   │   ├── _common.py         # Claude 클라이언트 생성, JSON 추출, 재시도
@@ -320,7 +320,7 @@ confusionScore = 100 × (0.5 × reach + 0.3 × volume + 0.2 × unresolved)
 | PATCH | `/sessions/{id}/end` | 교수 | 회차 종료 (ACTIVE → ENDED), 리포트·이해도 집계 |
 | GET | `/sessions/{id}/qr` | 교수 | 입장 QR PNG |
 | POST | `/sessions/join` | - | 입장 코드로 학생 익명 입장 |
-| GET | `/sessions/{id}/stats` | 교수 | 참여·질문·공감·답변 비율 등 통계 |
+| GET | `/sessions/{id}/stats` | 교수 | 참여 인원, 질문·답변·공감 수, 답변 비율, 클러스터 수, AI 처리 상태 |
 | GET | `/sessions/{id}/timeline` | 교수 | 분 단위 질문 수 |
 | GET | `/sessions/{id}/report` | 교수 | 회차 리포트 |
 | GET | `/sessions/{id}/report/pdf` | 교수 | 회차 리포트 PDF |
@@ -331,10 +331,10 @@ confusionScore = 100 × (0.5 × reach + 0.3 × volume + 0.2 × unresolved)
 | DELETE | `/sessions/{id}/questions/{qid}/upvote` | 학생 | 공감 취소 |
 | PATCH | `/sessions/{id}/questions/{qid}/answer` | 교수 | 답변 작성 (ANSWERED) |
 | PATCH | `/sessions/{id}/questions/{qid}/status` | 교수 | 질문 상태 변경 (OPEN·ANSWERED·HIDDEN) |
-| GET | `/sessions/{id}/clusters/top` | 교수·학생 | 헷갈림 Top N 클러스터 |
+| GET | `/sessions/{id}/clusters/top` | 교수·학생 | 헷갈림 Top N 클러스터 (`limit` 기본 3, 최대 10) |
 | GET | `/sessions/{id}/clusters/{cid}` | 교수 | 클러스터 상세 (소속 질문 포함) |
 | POST | `/clusters/{cid}/explanation` | 교수 | AI 재설명 초안 생성 |
-| GET | `/jobs/{jobId}` | 교수 | 작업 결과 조회 (재설명·보충자료) |
+| GET | `/jobs/{jobId}` | 교수 | 작업 결과 조회 (보충자료 생성은 이걸로 폴링) |
 | GET | `/jobs/{jobId}/pdf` | 교수 | 재설명 초안 PDF |
 | POST | `/units` | 교수 | 단원 생성 |
 | GET | `/units` | 교수 | 내 단원 목록 |
@@ -371,7 +371,6 @@ ws(s)://{host}/ws/sessions/{session_id}?token={JWT}
 | `cluster.updated` | 전체 | `clusterId, rank` |
 | `cluster.top_changed` | 전체 | `sessionId` (받으면 `clusters/top` 재조회) |
 | `session.ended` | 전체 | `sessionId` |
-| `job.completed` | 교수만 | `jobId, type, result` |
 | `supplement.distributed` | 전체 | `supplementId, unitId, explanation, examples, checkQuestion` |
 
 > 이벤트 버스는 서버 메모리에 연결을 보관하므로, 현재 구조는 **서버 인스턴스 1대** 기준입니다.
