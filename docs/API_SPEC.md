@@ -302,7 +302,7 @@ WS 이벤트 `question.created` 발행됨 (anonId 미포함). 이후 AI 배치 �
 **에러**
 | 상태 | code | 조건 |
 |------|------|------|
-| 403 | FORBIDDEN | 교수 토큰인데 소유 교수 아님 (또는 회차 없음) |
+| 403 | FORBIDDEN | 교수: 소유 교수 아님(회차 없음 포함) / 학생: 토큰의 회차와 경로 `sessionId` 불일치 |
 
 ---
 
@@ -363,7 +363,7 @@ WS 이벤트 `question.upvoted` 발행됨 (감소된 `upvoteCount`). 카운트�
 { "questionId": "uuid", "answerContent": "미분은 순간 변화율입니다.", "status": "ANSWERED" }
 ```
 
-WS 이벤트 `question.answered` 발행됨 (DB 저장 성공 후).
+WS 이벤트 `question.answered` 발행됨 (DB 저장 성공 후). 질문이 클러스터에 속해 있으면 해당 클러스터의 헷갈림 점수 재계산.
 
 **에러**
 | 상태 | code | 조건 |
@@ -390,7 +390,7 @@ WS 이벤트 `question.answered` 발행됨 (DB 저장 성공 후).
 { "questionId": "uuid", "status": "HIDDEN" }
 ```
 
-WS 이벤트 없음.
+WS 이벤트 없음. 질문이 클러스터에 속해 있으면 해당 클러스터의 헷갈림 점수 재계산.
 
 **에러**
 | 상태 | code | 조건 |
@@ -477,6 +477,13 @@ Query: `limit` (기본 3, 1~10, 범위 밖이면 422)
 }
 ```
 `updatedAt`은 응답 생성 시각, `sampleQuestions`는 클러스터의 OPEN 질문 최대 3개, `unitId`는 단원 미배정 시 `null`
+
+**에러**
+| 상태 | code | 조건 |
+|------|------|------|
+| 403 | FORBIDDEN | 교수: 소유 교수 아님 / 학생: 토큰의 회차와 경로 `sessionId` 불일치 |
+| 404 | NOT_FOUND | 회차 없음 (교수 토큰) |
+| 422 | VALIDATION_ERROR | `limit` 범위 밖 |
 
 ---
 

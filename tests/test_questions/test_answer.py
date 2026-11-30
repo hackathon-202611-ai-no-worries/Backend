@@ -393,3 +393,50 @@ async def test_list_answer_content_none_for_no_answer():
     assert len(items) > 0
     assert "answerContent" in items[0]
     assert items[0]["answerContent"] is None
+
+
+@pytest.mark.asyncio
+async def test_answer_recalculates_cluster_score():
+    """클러스터에 속한 질문에 답변하면 해당 클러스터 점수를 바로 다시 계산"""
+    session_doc = _make_doc(True, ACTIVE_SESSION)
+    q_doc = _make_doc(True, {**QUESTION_DOC, "cluster_id": "cluster-001"})
+
+    with patch("app.api.v1.questions.routes.get_db") as mock_db, \
+         patch("app.api.v1.questions.routes.publish", new_callable=AsyncMock), \
+         patch("app.services.confusion_score.recalculate", new_callable=AsyncMock) as recalc:
+        db = mock_db.return_value
+        db.collection.return_value.document.return_value.get = AsyncMock(side_effect=[session_doc, q_doc])
+        db.collection.return_value.document.return_value.update = AsyncMock()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.patch(
+                ANSWER_URL,
+                json={"answerContent": "미분은 순간 변화율입니다."},
+                headers={"Authorization": f"Bearer {PROF_TOKEN}"},
+            )
+
+    assert resp.status_code == 200
+    recalc.assert_awaited_once_with(SESSION_ID, "cluster-001", db)
+
+
+@pytest.mark.asyncio
+async def test_status_change_recalculates_cluster_score():
+    """질문 상태 변경(숨김·답변 처리)도 해당 클러스터 점수를 다시 계산"""
+    session_doc = _make_doc(True, ACTIVE_SESSION)
+    q_doc = _make_doc(True, {**QUESTION_DOC, "cluster_id": "cluster-001"})
+
+    with patch("app.api.v1.questions.routes.get_db") as mock_db, \
+         patch("app.services.confusion_score.recalculate", new_callable=AsyncMock) as recalc:
+        db = mock_db.return_value
+        db.collection.return_value.document.return_value.get = AsyncMock(side_effect=[session_doc, q_doc])
+        db.collection.return_value.document.return_value.update = AsyncMock()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.patch(
+                f"/api/v1/sessions/{SESSION_ID}/questions/{QUESTION_ID}/status",
+                json={"status": "HIDDEN"},
+                headers={"Authorization": f"Bearer {PROF_TOKEN}"},
+            )
+
+    assert resp.status_code == 200
+    recalc.assert_awaited_once_with(SESSION_ID, "cluster-001", db)

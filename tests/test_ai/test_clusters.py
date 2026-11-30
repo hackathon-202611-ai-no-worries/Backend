@@ -65,6 +65,10 @@ async def test_get_top_clusters(client):
 
     with patch("app.api.v1.clusters.routes.get_db") as mock_get_db:
         db = mock_get_db.return_value
+        # 교수 소유 확인용 회차 조회
+        db.collection.return_value.document.return_value.get = AsyncMock(
+            return_value=_make_doc(True, SESSION_DATA)
+        )
         # 클러스터 목록 조회
         db.collection.return_value.where.return_value.stream = MagicMock(
             return_value=_async_iter([cluster_doc])
@@ -108,6 +112,43 @@ async def test_get_top_clusters_limit(client):
 
     assert resp.status_code == 200
     assert len(resp.json()["data"]["items"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_get_top_clusters_professor_not_owner_403(client):
+    """다른 교수의 회차 Top N 조회 → 403"""
+    with patch("app.api.v1.clusters.routes.get_db") as mock_get_db:
+        db = mock_get_db.return_value
+        db.collection.return_value.document.return_value.get = AsyncMock(
+            return_value=_make_doc(True, {**SESSION_DATA, "professor_id": "other-prof"})
+        )
+        resp = await client.get("/api/v1/sessions/sess-001/clusters/top", headers=PROF_HEADERS)
+
+    assert resp.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_get_top_clusters_session_not_found_404(client):
+    """없는 회차 Top N 조회(교수) → 404"""
+    with patch("app.api.v1.clusters.routes.get_db") as mock_get_db:
+        db = mock_get_db.return_value
+        db.collection.return_value.document.return_value.get = AsyncMock(return_value=_make_doc(False))
+        resp = await client.get("/api/v1/sessions/sess-001/clusters/top", headers=PROF_HEADERS)
+
+    assert resp.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_get_top_clusters_student_other_session_403(client):
+    """다른 회차에 입장한 학생 토큰으로 Top N 조회 → 403"""
+    other = create_access_token({"sub": "anon-002", "session_id": "other-sess", "role": "ANON"})
+    with patch("app.api.v1.clusters.routes.get_db"):
+        resp = await client.get(
+            "/api/v1/sessions/sess-001/clusters/top",
+            headers={"Authorization": f"Bearer {other}"},
+        )
+
+    assert resp.status_code == 403
 
 
 @pytest.mark.asyncio

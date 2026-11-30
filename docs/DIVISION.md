@@ -52,7 +52,7 @@
 | `app/core/responses.py` | `ok`, `created`, `accepted`, `err`로 응답 형식 통일 |
 | `app/ws/event_bus.py` | 다른 영역은 `publish()`만 호출하고 WebSocket 객체를 직접 다루지 않음 |
 | `app/workers/ai_batch.py` | 질문 라우터는 `enqueue_question()`만 호출 |
-| `app/services/confusion_score.py` | 점수 재계산은 이 모듈 함수로만 함 — 공감은 `recalculate()`, AI 배치는 `recalculate_session()` |
+| `app/services/confusion_score.py` | 점수 재계산은 이 모듈 함수로만 함 — 공감·답변·상태 변경은 `recalculate()`, AI 배치는 `recalculate_session()` |
 | `docs/API_SPEC.md` | 응답 필드·이벤트를 바꿀 때 먼저 수정하고 팀에 공유 |
 
 ---
